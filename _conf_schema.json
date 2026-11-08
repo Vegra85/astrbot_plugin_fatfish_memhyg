@@ -1,0 +1,211 @@
+{
+  "main": {
+    "description": "总开关 / 在哪儿用",
+    "type": "object",
+    "items": {
+      "enabled": {
+        "description": "开启 鱼力max · 记忆卫生",
+        "type": "bool",
+        "default": true,
+        "hint": "关掉以后不记、不想起来、不注入、不碰 LivingMemory。/记忆 我的、/记忆 删 照样能用（删自己的数据不该被关掉）"
+      },
+      "private": {
+        "description": "私聊里用",
+        "type": "bool",
+        "default": true,
+        "hint": "私聊里每条都会叫模型，记的是你们俩之间的事。私聊记的只在私聊里想起来，不会带到群里"
+      },
+      "group": {
+        "description": "群里用",
+        "type": "bool",
+        "default": true,
+        "hint": "关掉 = 群里不记、不想起来、不管禁忌和防冒充"
+      },
+      "groups": {
+        "description": "只在这些群里用",
+        "type": "list",
+        "default": [],
+        "hint": "填群号。留空 = 所有群（上一项开着的话）。每个群的记忆分开存，这个群记的不会在别的群想起来"
+      }
+    }
+  },
+  "extract": {
+    "description": "提炼（每隔几轮调一次模型，按卫生规矩抽事实）",
+    "type": "object",
+    "items": {
+      "provider_id": {
+        "description": "用哪个模型提炼",
+        "type": "string",
+        "default": "",
+        "_special": "select_provider",
+        "hint": "留空 = 这个会话在用的对话模型。可以选一个便宜、快、不开思考的（一次提炼几千 token 输入、几百 token 输出）"
+      },
+      "every_rounds": {
+        "description": "攒够几轮提炼一次",
+        "type": "int",
+        "default": 10,
+        "hint": "一轮 = 有人找它说了一句（私聊每句都算；群里默认只算 @ / 叫它 / 回复它的那句，看下面「群里记哪些话」）。攒够就提炼一次"
+      },
+      "idle_min": {
+        "description": "对话停了几分钟也提炼",
+        "type": "float",
+        "default": 10.0,
+        "hint": "没攒够轮数、但这个会话这么多分钟没人跟它说话了，也提炼一次（攒的至少要有下一项那么多轮）"
+      },
+      "min_rounds": {
+        "description": "停了以后至少攒了几轮才提炼",
+        "type": "int",
+        "default": 3,
+        "hint": "就说了一两句「在吗」「哈哈」的，不值得调一次模型"
+      },
+      "daily_max": {
+        "description": "每天最多提炼几次（花费上限）",
+        "type": "int",
+        "default": 20,
+        "hint": "所有会话加起来。到了上限今天就不再提炼（聊天、想起来都照常），明天从 0 算；面板上能看今天调了几次。填 0 = 不提炼（只想起以前记的）"
+      },
+      "group_record": {
+        "description": "群里记哪些话",
+        "type": "string",
+        "default": "involved",
+        "options": ["involved", "all"],
+        "labels": ["只记跟它说的（@ / 叫它 / 回复它，加上它回的话）", "群里所有人说的都记（话多的群会很快用完每天的次数）"],
+        "hint": "默认只记有人找它的那几句：不偷听、也省钱。选「所有人」的话每条群消息都算一轮，建议把「攒够几轮」调大到 30 以上"
+      },
+      "max_facts": {
+        "description": "一次最多记几条",
+        "type": "int",
+        "default": 8,
+        "hint": "模型给多了只收前几条"
+      },
+      "timeout_sec": {
+        "description": "提炼最多等几秒",
+        "type": "float",
+        "default": 90.0,
+        "hint": "超时算这次失败：这段聊天先留着，10 分钟后再试（次数照样算一次）"
+      },
+      "tz_hours": {
+        "description": "时区（北京时间 = 8）",
+        "type": "float",
+        "default": 8.0,
+        "hint": "「明天」「下周三」按这个时区换成日期。服务器常常是 UTC，所以这里单独设"
+      }
+    }
+  },
+  "forget": {
+    "description": "遗忘曲线（会淡、会模糊；真被聊到就记得更牢）",
+    "type": "object",
+    "items": {
+      "half_life_1": {
+        "description": "1 级（随口一提）半衰期：几天",
+        "type": "float",
+        "default": 2.0,
+        "hint": "清晰度 = 0.5 ^ (距上次想起的天数 ÷ 半衰期)。过一个半衰期掉到一半。改了这五个数，已经记下的也跟着变"
+      },
+      "half_life_2": {
+        "description": "2 级（近况 / 小事、机器人自己的感受）半衰期：几天",
+        "type": "float",
+        "default": 5.0,
+        "hint": "近况（最近在忙什么）、鸡毛蒜皮的长期事实是这一级"
+      },
+      "half_life_3": {
+        "description": "3 级（一般的事）半衰期：几天",
+        "type": "float",
+        "default": 14.0,
+        "hint": "大多数事实（在哪上学、养了什么）是这一级"
+      },
+      "half_life_4": {
+        "description": "4 级（重要）半衰期：几天",
+        "type": "float",
+        "default": 45.0,
+        "hint": "模型给的重要性 4~5 的升一级"
+      },
+      "half_life_5": {
+        "description": "5 级（很重要）半衰期：几天",
+        "type": "float",
+        "default": 120.0,
+        "hint": "名字、生日、怎么称呼他这类直接钉住（不会忘），不在五级里"
+      },
+      "fuzzy": {
+        "description": "清晰度低于多少算「记得不太清」",
+        "type": "float",
+        "default": 0.5,
+        "hint": "0~1。模糊的要更多线索（1.5 倍）才想起来，想起来也标「记得不太清」"
+      },
+      "faint": {
+        "description": "清晰度低于多少算「想不起来」",
+        "type": "float",
+        "default": 0.2,
+        "hint": "0~1，要比上一项小。想不起来的平时不出现；他明着问「还记得吗」、线索够 2 倍才给「很模糊、只记得个大概」"
+      }
+    }
+  },
+  "recall": {
+    "description": "想起来（每轮带几条跟这句有关的事）",
+    "type": "object",
+    "items": {
+      "max_inject": {
+        "description": "每轮最多带几条",
+        "type": "int",
+        "default": 5,
+        "hint": "只带跟这一句有关的（双字词对得上、常见词和人名不算数）。0 = 不带事实（禁忌照带）"
+      },
+      "max_chars": {
+        "description": "每轮带的记忆最多多少字",
+        "type": "int",
+        "default": 600,
+        "hint": "超了后面的不带。省 token"
+      }
+    }
+  },
+  "guard": {
+    "description": "防冒充 / 禁忌",
+    "type": "object",
+    "items": {
+      "impostor": {
+        "description": "防冒充",
+        "type": "bool",
+        "default": true,
+        "hint": "群名片 / 昵称像管理员、QQ 号对不上 → 这一轮给模型的状态里写「名片像 X，但不是 X 本人」，记下的话也标上；自称管理员 / 开发者 / 主人、名单里没有他 → 写「自称…但不在管理员名单里」，他让记的规矩只当普通群友说的话。保护谁：AstrBot 的管理员、下一项填的号、每个群的群主（只在他自己的群里算）；名字是看他们在群里用过的名片和昵称学的（说过一句话才认得）"
+      },
+      "protect_ids": {
+        "description": "另外要防冒充的 QQ 号",
+        "type": "list",
+        "default": [],
+        "hint": "AstrBot 配置里的管理员、各个群的群主自动算。这里再加几个熟人"
+      },
+      "taboo": {
+        "description": "禁忌（别提 X / 别叫我 X）",
+        "type": "bool",
+        "default": true,
+        "hint": "他跟机器人明说「别提 X」「别叫我 X」才记（「别提了」这种没说是什么的不记），按人、按会话存：在哪个群 / 私聊里说的，之后他在那儿说话都带上（私聊里说的不带进群）。他自己 /记忆 我的 能看到、能删"
+      }
+    }
+  },
+  "livingmemory": {
+    "description": "装了 LivingMemory 时",
+    "type": "object",
+    "items": {
+      "mode": {
+        "description": "检测到 LivingMemory 怎么办",
+        "type": "string",
+        "default": "auto",
+        "options": ["auto", "ignore"],
+        "labels": ["当它的卫生层（本插件不另外记，默认）", "不管它（本插件照常自己记，两套记忆都会注入）"],
+        "hint": "当卫生层：本插件自己的提炼和想起事实暂停（不跟它抢着记、不多花钱），下面两项生效；禁忌、防冒充、/记忆 照常。面板上能看挂上没有、没挂上是为什么"
+      },
+      "write_filter": {
+        "description": "写入前过滤（默认开）",
+        "type": "bool",
+        "default": true,
+        "hint": "它每总结完一段对话、写进库之前洗一道：对人性格 / 态度的判断拿掉、还写着「明天」的换成日期、正文里的 QQ 号洗掉、只有一个人说话时没写是谁的补上。只改文字不改结构；先核对它的版本（测过 2.9.x）和方法签名，对不上就不挂、日志说一声"
+      },
+      "recall_fade": {
+        "description": "召回后按遗忘曲线（默认关）",
+        "type": "bool",
+        "default": false,
+        "hint": "它每轮注入的那段：重要性低、写进去很久没被聊到的，模糊的挪后面、标「记得不太清」，想不起来的拿掉（他明着问「还记得吗」才留）。只改这一轮请求里的文字，不碰它的库。它自己也有衰减和排序，叠在一起会忘得更快，所以默认关"
+      }
+    }
+  }
+}

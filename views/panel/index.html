@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>记忆卫生</title>
+<style>
+  :root { --bg:#ffffff; --fg:#1f2328; --muted:#656d76; --line:#e5e7eb; --card:#f6f8fa; --accent:#2563eb; --bad:#c2410c; --ok:#15803d; --warn:#a16207; }
+  html[data-theme="dark"] { --bg:#16181d; --fg:#e6e6e6; --muted:#9aa4b2; --line:#2c313a; --card:#1e2128; --accent:#60a5fa; --bad:#fb923c; --ok:#4ade80; --warn:#facc15; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--fg); font:14px/1.6 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  h2 { font-size:15px; margin:22px 0 8px; }
+  .sub { color:var(--muted); margin:0 0 14px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  .card b { display:block; font-size:22px; }
+  .card span { color:var(--muted); font-size:12px; }
+  .box { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  .wrap { overflow-x:auto; border:1px solid var(--line); border-radius:10px; }
+  table { border-collapse:collapse; width:100%; min-width:640px; }
+  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; font-size:12px; background:var(--card); white-space:nowrap; }
+  tr:last-child td { border-bottom:none; }
+  .empty { color:var(--muted); padding:10px; }
+  .tag { display:inline-block; padding:0 6px; border-radius:6px; font-size:12px; border:1px solid var(--line); white-space:nowrap; }
+  .tag.clear { color:var(--ok); border-color:var(--ok); }
+  .tag.fuzzy { color:var(--warn); border-color:var(--warn); }
+  .tag.faint, .tag.forgotten, .tag.faded { color:var(--bad); border-color:var(--bad); }
+  .tag.pinned { color:var(--accent); border-color:var(--accent); }
+  .bar { height:6px; background:var(--line); border-radius:3px; width:80px; margin-top:4px; }
+  .bar i { display:block; height:100%; border-radius:3px; background:var(--accent); }
+  button { font:inherit; font-size:12px; padding:3px 8px; border-radius:6px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer; margin:0 4px 2px 0; }
+  button:hover { border-color:var(--accent); color:var(--accent); }
+  .tools { display:flex; gap:8px; flex-wrap:wrap; margin:0 0 8px; align-items:center; }
+  input, select { font:inherit; font-size:13px; padding:3px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); }
+  .log li { margin:2px 0; }
+  .log { padding-left:18px; margin:0; }
+  .muted { color:var(--muted); }
+  .ok { color:var(--ok); } .bad { color:var(--bad); }
+  #err { color:var(--bad); }
+</style>
+</head>
+<body>
+<h1>记忆卫生</h1>
+<p class="sub">像人一样记：会忘、会含糊、不乱记。只记谁、什么时候、说了 / 做了什么；对人的揣测不记；「明天」写成日期；新说法取代旧的（旧的留着标「已改」）。用户自己能 /记忆 我的、/记忆 删。</p>
+<div id="err"></div>
+<div class="cards">
+  <div class="card"><b id="n-active">-</b><span>在用的记忆</span></div>
+  <div class="card"><b id="n-clear">-</b><span>清楚 / 钉住</span></div>
+  <div class="card"><b id="n-fuzzy">-</b><span>记得不太清</span></div>
+  <div class="card"><b id="n-faint">-</b><span>想不起来</span></div>
+  <div class="card"><b id="n-calls">-</b><span>今天提炼了几次 / 上限</span></div>
+  <div class="card"><b id="n-blocked">-</b><span>今天拦下（推断 / 没出处 / 像指令）</span></div>
+  <div class="card"><b id="n-taboos">-</b><span>禁忌</span></div>
+</div>
+
+<h2>现在怎么在用</h2>
+<div class="box" id="mode"></div>
+
+<h2>记忆</h2>
+<div class="tools">
+  <select id="f-status">
+    <option value="active">在用的</option>
+    <option value="old">已改 / 忘掉的 / 淡出的（能找回）</option>
+    <option value="all">全部</option>
+  </select>
+  <input id="f-q" placeholder="搜文字、名字、QQ 号、#编号">
+  <span class="muted" id="f-n"></span>
+</div>
+<div class="wrap"><table id="t-facts"></table></div>
+
+<h2>禁忌（他明说「别提 X / 别叫我 X」）</h2>
+<div class="wrap"><table id="t-taboos"></table></div>
+
+<h2>最近发生的</h2>
+<ul class="log" id="log"></ul>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+  const ago = (t) => {
+    if (!t) return "";
+    const s = Math.max(0, Math.floor(Date.now() / 1000 - t));
+    if (s < 60) return s + " 秒前";
+    if (s < 3600) return Math.floor(s / 60) + " 分钟前";
+    if (s < 86400) return Math.floor(s / 3600) + " 小时前";
+    return Math.floor(s / 86400) + " 天前";
+  };
+  const days = (x) => x == null ? "" : (x < 1 ? "不到 1 天" : Math.round(x) + " 天");
+  function table(el, head, rows, empty) {
+    if (!rows.length) { el.innerHTML = '<tr><td class="empty">' + esc(empty) + "</td></tr>"; return; }
+    el.innerHTML = "<tr>" + head.map((h) => "<th>" + esc(h) + "</th>").join("") + "</tr>" + rows.join("");
+  }
+  const btn = (op, data, label) => '<button data-op="' + op + '"' + Object.keys(data).map((k) => " data-" + k + '="' + esc(data[k]) + '"').join("") + ">" + esc(label) + "</button>";
+  let api = null, last = null;
+
+  function render(d) {
+    last = d;
+    const c = d.counts || {}, t = d.today || {}, b = t.blocked || {};
+    $("n-active").textContent = c.active || 0;
+    $("n-clear").textContent = (c.clear || 0) + " / " + (c.pinned || 0);
+    $("n-fuzzy").textContent = c.fuzzy || 0;
+    $("n-faint").textContent = c.faint || 0;
+    $("n-calls").textContent = (t.calls || 0) + " / " + (d.daily_max || 0);
+    $("n-blocked").textContent = (b.inferred || 0) + " / " + (b.no_src || 0) + " / " + (b.directive || 0);
+    $("n-taboos").textContent = c.taboos || 0;
+    const lm = d.lm || {};
+    let mode = "";
+    if (!d.enabled) mode = '<span class="bad">总开关关着：不记、不想起来（/记忆 指令照样能用）</span>';
+    else if (lm.active) {
+      mode = "检测到 LivingMemory " + esc(lm.version) + "：当它的卫生层（本插件自己的提炼和想起事实暂停，禁忌、防冒充、/记忆 照常）<br>" +
+        "写入前过滤：" + (lm.write ? '<span class="ok">挂上了</span>' : '<span class="bad">没挂</span>（' + esc(lm.write_why) + "）") +
+        "　召回后按遗忘曲线：" + (lm.recall ? '<span class="ok">开</span>' : '<span class="muted">不做（' + esc(lm.recall_why) + "）</span>") +
+        "<br><span class=\"muted\">今天洗了 " + ((t.lm || {}).cleaned || 0) + " 次它的总结：拿掉判断 " + ((t.lm || {}).dropped || 0) + " 句、洗掉号码 " + ((t.lm || {}).qq || 0) + " 处、日期改写 " + ((t.lm || {}).dates || 0) + " 处" + (lm.errors ? "；出错 " + lm.errors + " 次（都按它原样写了）" : "") + "</span>";
+    } else {
+      mode = "单独用：自己记、自己想起来" + (lm.found === false && lm.why && lm.why !== "没装" ? '<span class="muted">（LivingMemory：' + esc(lm.why) + "）</span>" : "");
+      const p = d.pending || {};
+      const keys = Object.keys(p);
+      mode += '<br><span class="muted">攒着还没提炼的：' + (keys.length ? keys.map((k) => esc(k) + " " + p[k] + " 轮").join("、") : "没有") +
+        "　今天记下 " + (t.added || 0) + " 条、又说了一遍 " + (t.repeat || 0) + "、改口 " + (t.superseded || 0) + "、洗掉号码 " + (t.qq || 0) + " 处、日期改写 " + (t.dates || 0) + " 处</span>";
+    }
+    const hl = d.half_lives || {};
+    mode += '<br><span class="muted">半衰期（天）：' + [1, 2, 3, 4, 5].map((i) => i + " 级 " + (hl[i] || "?")).join(" · ") + "</span>";
+    $("mode").innerHTML = mode;
+    renderFacts();
+    table($("t-taboos"), ["编号", "谁", "QQ", "禁忌", "在哪说的（只在那儿生效）", "什么时候", ""],
+      (d.taboos || []).map((x) => '<tr><td class="muted">#' + esc(x.sid) + "</td><td>" + esc(x.who) + "</td><td>" + esc(x.uid) + "</td><td>" +
+        (x.kind === "叫" ? "别叫他「" + esc(x.what) + "」" : "别提「" + esc(x.what) + "」") + "</td><td>" + esc(x.where) + "</td><td>" + ago(x.t) + "</td><td>" +
+        btn("del_taboo", {sid: x.sid}, "删掉") + "</td></tr>"), "还没有。");
+    $("log").innerHTML = (d.events || []).map((e) => '<li><span class="muted">' + ago(e.t) + "</span> " + esc(e.text) + "</li>").join("") || '<li class="muted">还没有。</li>';
+  }
+
+  function renderFacts() {
+    if (!last) return;
+    const f = $("f-status").value, q = $("f-q").value.trim().toLowerCase();
+    const rows = (last.facts || []).filter((x) => (f === "all" || (f === "active" ? x.status === "active" : x.status !== "active")) &&
+      (!q || ("#" + x.sid + " " + x.text + " " + x.who + " " + x.uid + " " + x.where).toLowerCase().includes(q)));
+    $("f-n").textContent = rows.length + " 条";
+    table($("t-facts"), ["编号", "记的事", "谁说的", "在哪", "清晰度", "还能记清", "说的时候", ""],
+      rows.map((x) => {
+        const ops = x.status === "active"
+          ? (x.state === "pinned" ? btn("unpin", {id: x.id}, "取消钉住") : btn("pin", {id: x.id}, "钉住")) + btn("forget", {id: x.id}, "忘掉")
+          : btn("restore", {id: x.id}, "找回");
+        const left = x.status !== "active" ? '<span class="muted">' + esc(x.why || "") + "</span>" :
+          x.state === "pinned" ? "不会忘" : (x.to_fuzzy > 0 ? days(x.to_fuzzy) + "后模糊 · " : "") + (x.to_faint > 0 ? "约 " + days(x.to_faint) + "后想不起来" : "已经想不起来了");
+        return '<tr><td class="muted">#' + esc(x.sid) + "</td><td>" + esc(x.text) + (x.date ? ' <span class="muted">' + esc(x.date) + "</span>" : "") +
+          (x.impostor ? '<br><span class="tag faint">说话人名片像「' + esc(x.impostor) + "」，不是本人</span>" : "") + "</td><td>" + esc(x.who) +
+          '<br><span class="muted">' + esc(x.uid) + "</span></td><td>" + esc(x.where) + '</td><td><span class="tag ' + esc(x.state) + '">' + esc(x.state_name) + "</span>" +
+          (x.status === "active" ? '<div class="bar"><i style="width:' + Math.max(2, x.clarity) + '%"></i></div><span class="muted">' + x.clarity + "% · " + (x.lvl ? x.lvl + " 级" : "钉住") + "</span>" : "") +
+          "</td><td>" + left + "</td><td>" + ago(x.said) + "</td><td>" + ops + "</td></tr>";
+      }), "还没有。");
+  }
+
+  async function load() {
+    try { render(await api.apiGet("state")); $("err").textContent = ""; }
+    catch (e) { $("err").textContent = "读不到插件状态：" + (e && e.message ? e.message : e); }
+  }
+
+  document.addEventListener("click", async (ev) => {
+    const b = ev.target.closest("button[data-op]");
+    if (!b || !api) return;
+    b.disabled = true;
+    try {
+      const r = await api.apiPost("action", Object.assign({op: b.dataset.op}, b.dataset));
+      if (r && r.counts) render(r); else await load();
+    } catch (e) { $("err").textContent = "没做成：" + (e && e.message ? e.message : e); }
+    finally { b.disabled = false; }
+  });
+  $("f-status").addEventListener("change", renderFacts);
+  $("f-q").addEventListener("input", renderFacts);
+
+  async function start() {
+    for (let i = 0; i < 50 && !window.AstrBotPluginView; i++) await new Promise((r) => setTimeout(r, 100));
+    api = window.AstrBotPluginView;
+    if (!api) { $("err").textContent = "这个页面要在 AstrBot 的插件页面里打开。"; return; }
+    await api.ready();
+    await load();
+    setInterval(load, 20000);
+  }
+  window.addEventListener("load", start);
+})();
+</script>
+</body>
+</html>
