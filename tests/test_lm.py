@@ -402,7 +402,8 @@ async def main():
     msgs = [types.SimpleNamespace(sender_id=AMU, sender_name="阿木", role="user", timestamp=now - 60, content="明天要考高数")]
     _c, meta, _i = await proc.process_conversation(messages=msgs, is_group_chat=False, persona_id=None)
     pu = meta.get("profile_updates") or []
-    tm = time.strftime("%m-%d", time.localtime(now + DAY))
+    # 插件按自己的钟（默认北京时间）把「明天」换成日期；按本机时区算的话，UTC 的机器（GitHub 上的）16 点以后差一天
+    tm = importlib.import_module("memhyg_plugin.core.dates").local(now + DAY, p15.mem.store.tz_hours()).strftime("%m-%d")
     check(len(pu) == 1 and pu[0]["field"] == "近况" and tm in pu[0]["value"] and "明天" not in pu[0]["value"],
           "挂上以后：档案更新里「性格：急躁」整条拿掉、status 的「明天」换成日期，再交给它", pu)
     lmday = p15.mem.store.today().get("lm") or {}
