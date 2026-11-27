@@ -1,0 +1,12 @@
+{
+  "views": {
+    "panel": {
+      "title": "Memory Hygiene panel"
+    }
+  },
+  "pages": {
+    "panel": {
+      "title": "Memory Hygiene panel"
+    }
+  }
+}

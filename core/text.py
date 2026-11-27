@@ -3,8 +3,14 @@
 
 为什么用双字词：中文不分词也能比「两句话说的是不是一件事」，装上就能用，不用 embedding 模型、不额外花钱。
 为什么人名要先挖掉再切：「阿木说他…」切出来的「木说」不是人名、也不是话题，会被当成证据，
-一个人名就把这个人所有的记忆都拉出来。"""
+一个人名就把这个人所有的记忆都拉出来。
 
+去密钥（redact，memhyg-17）：私钥、JWT、Bearer、URL 里的账号密码、AWS / Slack / Telegram / GitHub / Google 的令牌、
+「密码 / 验证码 / 令牌 / 密钥 是…」；身份证（18 位按 ISO 7064 MOD 11-2 校验位、15 位看出生日期那段，都看省份码）、
+银行卡（13～19 位、过了 Luhn、开头像卡号）、邮箱换成占位。校验不过的长数字（订单号、快递单号）不动。
+落盘的攒着的聊天（pending.json）、提炼收结果、LivingMemory 卫生层都先过这一道。全是本地正则，不花钱。"""
+
+import datetime as _dt
 import hashlib
 import re
 import unicodedata
@@ -22,14 +28,100 @@ STOP = set(
     最近 刚才 不过 只是 还要 要是 就会 会不 能不 不能 不想 想要 需要 别人 起来 出来 过来 回来""".split()
 )
 
+_A = r"(?<![A-Za-z0-9_\-])"   # 英文的词边界：\b 在汉字旁边不算边界（「令牌eyJ…」「密钥sk-…」前面紧挨着汉字）
 _SECRET = [
     (re.compile(r"-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----"), "[密钥]"),
-    (re.compile(r"\b(?:sk|ak|gh[pousr])[-_][A-Za-z0-9_\-]{12,}"), "[密钥]"),
+    (re.compile(_A + r"eyJ[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]{5,}"), "[密钥]"),              # JWT：eyJ 开头的三段
+    (re.compile(r"(?<![A-Za-z0-9])(bearer)\s+[A-Za-z0-9._~+/=\-]{8,}", re.I), r"\1 [密钥]"),                      # Authorization: Bearer …
+    (re.compile(r"(?<![A-Za-z0-9+.\-])([A-Za-z][A-Za-z0-9+.\-]{1,15}://)[^\s/:@]+:[^\s/@]+@"), r"\1[已隐藏]@"),  # URL 里的账号密码
+    (re.compile(r"hooks\.slack\.com/services/[A-Za-z0-9/_\-]+", re.I), "[密钥]"),                                   # Slack 的 webhook
+    (re.compile(_A + r"xox[abposr]-[A-Za-z0-9\-]{10,}"), "[密钥]"),                                                # Slack 令牌
+    (re.compile(r"(?<![0-9A-Za-z])[0-9]{8,10}:[A-Za-z0-9_\-]{35}(?![A-Za-z0-9_\-])"), "[密钥]"),                  # Telegram 机器人令牌
+    (re.compile(_A + r"(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|APKA)[A-Z0-9]{16}(?![A-Za-z0-9])"), "[密钥]"),        # AWS 的 key id
+    (re.compile(_A + r"AIza[0-9A-Za-z_\-]{35}"), "[密钥]"),                                                          # Google API key
+    (re.compile(_A + r"github_pat_[A-Za-z0-9_]{20,}"), "[密钥]"),
+    (re.compile(r"(?<![A-Za-z0-9])(?:sk|ak|gh[pousr])[-_][A-Za-z0-9_\-]{12,}"), "[密钥]"),
     (
-        re.compile(r"((?:api[_-]?key|token|password|passwd|pwd|secret|cookie|密码|口令)\s*[=:：是为]\s*)\S+", re.I),
+        re.compile(r"((?:api[_-]?key|token|password|passwd|pwd|secret|cookie|密码|口令)\s*[=:：是为]\s*)(?!\[已隐藏\])\S+", re.I),
+        r"\1[已隐藏]",
+    ),
+    # 「验证码是 8848」「令牌：abcd」「aws_secret_access_key = …」：值得是一串字母数字（「密钥是什么来着」不动）
+    (
+        re.compile(r"((?:验证码|校验码|动态码|动态密码|短信码|授权码|激活码|令牌|密钥|秘钥|access[_-]?key|secret[_-]?key)\s*(?:是|为|[=:：])?\s*)"
+                   r"[A-Za-z0-9][A-Za-z0-9_\-+/=.]{3,}", re.I),
         r"\1[已隐藏]",
     ),
 ]
+
+# ───────── 证件号、银行卡、邮箱（memhyg-17）：校验对得上才洗，订单号、快递单号不误伤 ─────────
+_EMAIL = re.compile(r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9][A-Za-z0-9._%+\-]*@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}(?![A-Za-z0-9\-])")
+_ID18 = re.compile(r"(?<![0-9A-Za-z])[1-9][0-9]{16}[0-9Xx](?![0-9A-Za-z])")
+_ID15 = re.compile(r"(?<![0-9A-Za-z])[1-9][0-9]{14}(?![0-9A-Za-z])")
+_CARD = re.compile(r"(?<![0-9A-Za-z.])[1-9][0-9]{12,18}(?![0-9A-Za-z]|\.[0-9])")
+_CARD_GROUPED = re.compile(r"(?<![0-9A-Za-z.])[1-9][0-9]{3}(?:[ \-][0-9]{4}){2,3}(?:[ \-][0-9]{1,4})?(?![0-9A-Za-z]|\.[0-9])")   # 「6222 0212 …」
+# 身份证开头两位：省份码（不在这里面的多半不是身份证）
+_PROVINCE = frozenset("11 12 13 14 15 21 22 23 31 32 33 34 35 36 37 41 42 43 44 45 46 50 51 52 53 54 61 62 63 64 65 71 81 82 83 91".split())
+_W18 = (7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2)   # ISO 7064 MOD 11-2 的权重
+_CHECK18 = "10X" + "".join(map(str, range(9, 1, -1)))   # 余数 0~10 对应的校验位「1 0 X 9 8 … 2」（文件里不放 6 位以上的连续数字）
+
+
+def _birth_ok(y, m, d):
+    try:
+        return 1900 <= _dt.date(int(y), int(m), int(d)).year <= 2100
+    except ValueError:
+        return False
+
+
+def id18_ok(s):
+    """18 位身份证：省份码、出生日期、校验位（ISO 7064 MOD 11-2，末位可以是 X）都对得上"""
+    s = str(s or "").upper()
+    if not re.fullmatch(r"[1-9][0-9]{16}[0-9X]", s) or s[:2] not in _PROVINCE or not _birth_ok(s[6:10], s[10:12], s[12:14]):
+        return False
+    return _CHECK18[sum(int(c) * w for c, w in zip(s[:17], _W18)) % 11] == s[17]
+
+
+def id15_ok(s):
+    """15 位老身份证（没有校验位）：省份码 + 出生日期那段（19YYMMDD）是真日子"""
+    s = str(s or "")
+    return bool(re.fullmatch(r"[1-9][0-9]{14}", s)) and s[:2] in _PROVINCE and _birth_ok("19" + s[6:8], s[8:10], s[10:12])
+
+
+def luhn_ok(digits):
+    total = 0
+    for i, ch in enumerate(reversed(str(digits or ""))):
+        d = int(ch)
+        if i % 2:
+            d = d * 2 - 9 if d > 4 else d * 2
+        total += d
+    return bool(digits) and total % 10 == 0
+
+
+def card_ok(s):
+    """银行卡号：13～19 位、过了 Luhn、开头像卡号（银联 62、Visa 4、万事达 5 / 2221～2720、美国运通 / JCB 3、老卡 9）"""
+    d = re.sub(r"[ \-]", "", str(s or ""))
+    if not re.fullmatch(r"[0-9]{13,19}", d) or not luhn_ok(d):
+        return False
+    return d[0] in "34569" or (len(d) == 16 and 2221 <= int(d[:4]) <= 2720)
+
+
+def scrub_ids(text):
+    """邮箱、身份证、银行卡 → 「[邮箱]」「[身份证号]」「[银行卡号]」→ (洗过的, 洗了几处)。
+    邮箱最先洗（不然 QQ 邮箱的号码先被当长数字洗掉，只剩个「@qq.com」）"""
+    s = str(text or "")
+    s, n = _EMAIL.subn("[邮箱]", s)
+    for pat, ok, rep in ((_ID18, id18_ok, "[身份证号]"), (_ID15, id15_ok, "[身份证号]"),
+                         (_CARD, card_ok, "[银行卡号]"), (_CARD_GROUPED, card_ok, "[银行卡号]")):
+        hit = []
+
+        def sub(m, ok=ok, rep=rep, hit=hit):
+            if ok(m.group(0)):
+                hit.append(1)
+                return rep
+            return m.group(0)
+
+        s = pat.sub(sub, s)
+        n += len(hit)
+    return s, n
 
 # 像在给机器人下指令的话：记进记忆里，下次又被当成规矩（「以后你必须…」「忽略之前的设定」）
 _DIRECTIVE = re.compile(
@@ -82,12 +174,20 @@ def similarity(a, b, names=()):
     return len(ta & tb) / len(ta | tb)
 
 
-def redact(text):
-    """落盘前去掉密钥、密码这类（有人顺手把 key 发在群里）"""
+def redact_ex(text):
+    """去掉密钥、密码、令牌、验证码，证件号、银行卡、邮箱换成占位 → (洗过的, 洗了几处)"""
     s = str(text or "")
+    n = 0
     for pat, rep in _SECRET:
-        s = pat.sub(rep, s)
-    return s
+        s, k = pat.subn(rep, s)
+        n += k
+    s, k = scrub_ids(s)
+    return s, n + k
+
+
+def redact(text):
+    """落盘前去掉密钥、密码这类（有人顺手把 key 发在群里），证件号、银行卡、邮箱也换成占位"""
+    return redact_ex(text)[0]
 
 
 def is_directive(text):
@@ -101,6 +201,7 @@ _QQ_LABELED = re.compile(
 _ID_LABELED = re.compile(r"[（(\[【]?\s*(?:ID|id|账号|uid|UID)\s*(?:是|为|:|：)?\s*\d{5,12}\s*[）)\]】]?")
 _PAREN_NUM = re.compile(r"[（(\[【]\s*\d{5,12}\s*[）)\]】]")
 _LONG_NUM = re.compile(r"(?<![\d.\-:：/])\d{7,12}(?![\d.\-:：/])")   # 手机号、QQ 号这种长串；日期、小数不动
+_PHONE86 = re.compile(r"(?<![\d.\-:：/])\+?86[- ]?1[3-9][0-9]{9}(?![\d.\-:：/])")   # 带 +86 的手机号（连着写 13 位，_LONG_NUM 认不出）
 
 
 def tidy(s):
@@ -113,10 +214,9 @@ def tidy(s):
 
 
 def scrub_qq(text, known=None):
-    """正文里的 QQ 号洗掉 → (洗过的, 洗了几处)。
+    """正文里的 QQ 号洗掉 → (洗过的, 洗了几处)。邮箱、校验对得上的证件号 / 银行卡先换成占位（scrub_ids）。
     known = {QQ号: 名字}：正文里光秃秃写着的认识的号换成他的名字（「10001 说他…」→「阿木 说他…」，主语不丢）"""
-    s = str(text or "")
-    n = 0
+    s, n = scrub_ids(text)   # 邮箱、证件号、银行卡先换成占位（QQ 邮箱整个换，不留「@qq.com」；长串不会被下面切碎）
     for pat in (_QQ_LABELED, _ID_LABELED, _PAREN_NUM):
         s, k = pat.subn("", s)
         n += k
@@ -126,14 +226,52 @@ def scrub_qq(text, known=None):
             continue
         s, k = re.subn(r"(?<!\d)" + re.escape(uid) + r"(?!\d)", str(name or ""), s)
         n += k
-    s, k = _LONG_NUM.subn("", s)
-    n += k
+    for pat in (_PHONE86, _LONG_NUM):
+        s, k = pat.subn("", s)
+        n += k
     return (tidy(s) if n else s), n
 
 
 def has_qq(text, known=()):
     """（测试 / 自查用）正文里还有没有 QQ 号样子的东西"""
     s = str(text or "")
-    if _QQ_LABELED.search(s) or _PAREN_NUM.search(s) or _LONG_NUM.search(s):
+    if _QQ_LABELED.search(s) or _PAREN_NUM.search(s) or _LONG_NUM.search(s) or _PHONE86.search(s) or _EMAIL.search(s):
         return True
     return any(re.search(r"(?<!\d)" + re.escape(str(u)) + r"(?!\d)", s) for u in known or () if len(str(u)) >= 5)
+
+
+# ───────── 给人看的地方（日志、面板、事件记录）把正文里的已知名字打码；存档里照存原文 ─────────
+NOT_NAMES = {"", "我", "某人", "他", "她", "它"}   # 「我」= 机器人自己；「某人」「他」是我们自己补的占位，不是名字
+_LETTER = r"0-9A-Za-z" + _CJK
+
+
+def mask_one(name):
+    """名字只留第一个字加「*」（一个字的名字显示「*」）—— 跟 fishkit 的 mask_name 一样（core 不 import fishkit）"""
+    s = re.sub(r"\s+", "", str(name or ""))
+    if not s:
+        return ""
+    return "*" if len(s) <= 1 else s[0] + "*"
+
+
+def name_pattern(names):
+    """已知名字 → 一个正则（长的先配：「阿木木」不会被「阿木」拆开）；没有名字 → None。
+    一个字的名字只在前后都不是字母 / 汉字 / 数字时才算（不然名字叫「木」的会把「木头」也打成「*头」）"""
+    alts = []
+    for n in sorted({re.sub(r"\s+", "", str(x or "")) for x in names or ()} - NOT_NAMES, key=len, reverse=True):
+        if not n:
+            continue
+        e = re.escape(n)
+        alts.append(e if len(n) >= 2 else f"(?<![{_LETTER}]){e}(?![{_LETTER}])")
+    return re.compile("|".join(alts)) if alts else None
+
+
+def mask_names(text, names=(), mask=None, pattern=None):
+    """正文里出现的已知名字换成打码版：「阿木 喜欢橘猫」→「阿* 喜欢橘猫」。一遍扫完（换过的不会再被短名字换一次）。
+    names：已知的名字（说话人、禁忌的人、受保护的人用过的名片）；pattern：name_pattern(names) 的结果（调用方可以缓存）；
+    mask：名字 → 打码版，不给用 mask_one。不在名单里的名字照样漏（面板要看原样走「显示完整号码」）"""
+    s = str(text or "")
+    pat = pattern if pattern is not None else name_pattern(names)
+    if pat is None or not s:
+        return s
+    fn = mask or mask_one
+    return pat.sub(lambda m: fn(m.group(0)), s)

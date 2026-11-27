@@ -184,6 +184,40 @@ def parse_model_date(raw, base_ts, tz_hours=8):
     return day.isoformat(), bool(_UNSURE.search(s.replace(m.group(0), "")))
 
 
+# 正文里明写着的日子（面板改字用）：「2026-12-15」、两位数的「12-15」（跟 md() 写出来的一样）、「12月15日」；前面带「约」= 拿不准。
+# 「3-2」这种一位数的不认（多半是比分）
+_EXPLICIT = re.compile(
+    r"(约\s*)?(?<![\d.])(?:(\d{4})\s*[-/年]\s*(\d{1,2})\s*[-/月]\s*(\d{1,2})\s*[日号]?|(\d{2})[-/](\d{2})|(\d{1,2})\s*月\s*(\d{1,2})\s*[日号])(?![\d.:])"
+)
+
+
+def explicit_date(text, now_ts, tz_hours=8):
+    """正文里明写着的第一个日子 →（YYYY-MM-DD, 拿不准）/（"", False）。没写年份的取离今天最近的那一年（今年、明年、去年里挑）；
+    不是真实日子的、一年多以后 / 十年前的不要（跟 parse_model_date 一样）"""
+    base = day_of(now_ts, tz_hours)
+    for m in _EXPLICIT.finditer(str(text or "")):
+        g = m.groups()
+        if g[1]:
+            years, mo, da = (int(g[1]),), int(g[2]), int(g[3])
+        else:
+            mo, da = (int(g[4]), int(g[5])) if g[4] else (int(g[6]), int(g[7]))
+            years = (base.year, base.year + 1, base.year - 1)
+        best = None
+        for y in years:
+            try:
+                day = _dt.date(y, mo, da)
+            except ValueError:
+                continue
+            delta = (day - base).days
+            if delta > 400 or delta < -3650:
+                continue
+            if best is None or abs(delta) < abs((best - base).days):
+                best = day
+        if best is not None:
+            return best.isoformat(), bool(g[0])
+    return "", False
+
+
 def rel_day(n):
     """离今天 n 天 → 今天 / 明天 / 后天 / 昨天 / 前天 / 3 天后 / 一周前 / 两周后 / 一个多月前；再远 → ""（不说）"""
     if n is None:
