@@ -1,0 +1,652 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""体检的单测（第 8 批，统一做法三）：不用装 AstrBot，用一个假的 astrbot 包顶上，把真的 main.py 加载进来。几秒钟。
+python tests/test_checkup.py [插件目录 默认上一层]
+
+1 每条规则（core/checkup.py 的纯函数）触发、不触发各一例；任何一项出异常就变 skip，不影响别的项；每一项都是三.2 的那几个字段
+2 每个 plugin: 引用在 _conf_schema.json 里真有，「where」里的中文名一字不差；指向高级项的都写了「（先打开「显示高级项」）」
+  （体检的每一项 + 「哪里不对」表；哪些是高级项另外照 AstrBot 的显示规则算一遍对照）
+3 聊天文字：最多 6 条、错误在前、多的写「还有 N 条」；群里只给 global 和本群的项；不出现号码和群名；只读那一句
+4 权限：AstrBot 管理员能用（私聊里看全部）；群主、群管理员（原始事件里的 role）在本群能用；名片叫「群主」的普通群友、私聊里的普通人、
+  别家机器人被拒（回一句）；同一个群 30 秒内只回一次；结果缓存 60 秒（force 不用缓存）
+5 开机日志：只有问题行（一条一行）再加一行汇总；同一项 30 分钟内不重复记；体检只读（不调模型、不改配置、不写存档）
+6 面板 doctor 接口：注册了 GET；返回三.2 的结构 + 「哪里不对」表，打码、没有内部字段
+号码都是编的 5 位以内的数，名字都是编的。"""
+
+import asyncio
+import copy
+import importlib
+import importlib.machinery
+import json
+import re
+import sys
+import tempfile
+import time
+import types
+from pathlib import Path
+
+d = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent).resolve()
+RES = []
+
+
+def check(c, m, why=""):
+    RES.append((bool(c), m))
+    print(("  [过]   " if c else "  [没过] ") + m + ("" if c or not why else f"\n           {str(why)[:900]}"))
+
+
+# ───────── 假的 astrbot ─────────
+class Log:
+    def __init__(self):
+        self.lines = []
+
+    def _add(self, lv, m):
+        self.lines.append((lv, str(m)))
+
+    def info(self, m):
+        self._add("info", m)
+
+    def warning(self, m):
+        self._add("warning", m)
+
+    def debug(self, m):
+        self._add("debug", m)
+
+    def error(self, m):
+        self._add("error", m)
+
+    def isEnabledFor(self, _lv):
+        return True
+
+
+class TextPart:
+    def __init__(self, text=""):
+        self.text, self._no_save = text, False
+
+    def mark_as_temp(self):
+        self._no_save = True
+        return self
+
+
+class FakeSP:
+    async def get_async(self, scope, scope_id, key, default=None):
+        return default
+
+
+class _Group:
+    def command(self, *_a, **_k):
+        return lambda fn: fn
+
+
+class _Filter:
+    class EventMessageType:
+        ALL = "ALL"
+        GROUP_MESSAGE = "GROUP_MESSAGE"
+
+    @staticmethod
+    def _keep(*_a, **_k):
+        return lambda fn: fn
+
+    event_message_type = on_astrbot_loaded = on_llm_request = on_llm_response = after_message_sent = _keep
+    on_plugin_loaded = on_plugin_unloaded = on_platform_loaded = _keep
+
+    @staticmethod
+    def command_group(*_a, **_k):
+        return lambda fn: _Group()
+
+
+class Star:
+    def __init__(self, context):
+        self.context = context
+
+
+class StarTools:
+    base = Path(tempfile.gettempdir())
+
+    @classmethod
+    def get_data_dir(cls, name):
+        return cls.base / name
+
+
+class Query(dict):
+    pass
+
+
+WEB = types.SimpleNamespace(query=Query())
+LOG = Log()
+for name in ("astrbot", "astrbot.api", "astrbot.api.event", "astrbot.api.provider", "astrbot.api.star", "astrbot.core",
+             "astrbot.core.agent", "astrbot.core.agent.message", "astrbot.api.web"):
+    m = types.ModuleType(name)
+    m.__path__ = []
+    m.__spec__ = importlib.machinery.ModuleSpec(name, None)
+    sys.modules[name] = m
+api = sys.modules["astrbot.api"]
+api.logger, api.sp, api.AstrBotConfig = LOG, FakeSP(), dict
+sys.modules["astrbot"].__version__ = "4.29.4"
+sys.modules["astrbot.api.web"].request = WEB
+sys.modules["astrbot.api.event"].AstrMessageEvent = object
+sys.modules["astrbot.api.event"].filter = _Filter()
+sys.modules["astrbot.api.provider"].ProviderRequest = object
+sys.modules["astrbot.api.star"].Context, sys.modules["astrbot.api.star"].Star = object, Star
+sys.modules["astrbot.api.star"].StarTools = StarTools
+sys.modules["astrbot.core.agent.message"].TextPart = TextPart
+pkg = types.ModuleType("memhyg_plugin")
+pkg.__path__ = [str(d)]
+sys.modules["memhyg_plugin"] = pkg
+MAIN = importlib.import_module("memhyg_plugin.main")
+CK = importlib.import_module("memhyg_plugin.core.checkup")
+LMH = importlib.import_module("memhyg_plugin.core.lmhook")
+CM = importlib.import_module("memhyg_plugin.modules.checkup_mod")
+fk = importlib.import_module("memhyg_plugin.fishkit")
+
+BOT, AMU, XC, WANG, OWNER, BOTX = "99999", "10001", "20002", "10009", "40004", "60006"
+G1, G2 = "7001", "7002"
+TMP = Path(tempfile.mkdtemp(prefix="memhyg-checkup-"))
+SCHEMA = json.loads((d / "_conf_schema.json").read_text(encoding="utf-8-sig"))
+FIELDS = ("id", "group", "status", "title", "now", "why", "fix", "where", "ref", "scope")
+
+
+class Bot:
+    def __init__(self, ids=(BOT,)):
+        self._wsr_api_clients = {i: object() for i in ids}
+
+
+class Plat:
+    def __init__(self, name="aiocqhttp", ids=(BOT,)):
+        self.name, self.bot = name, Bot(ids)
+
+    def meta(self):
+        return types.SimpleNamespace(name=self.name, id="napcat")
+
+
+class Ctx:
+    def __init__(self, admins=(WANG,), plats=None, platform_conf=None, stars=None, agent=False):
+        self.admins = list(admins)
+        self.platform_manager = types.SimpleNamespace(platform_insts=list(plats if plats is not None else [Plat()]))
+        self.provider_manager = types.SimpleNamespace(inst_map={"cheap": object()})
+        self.platform_conf = platform_conf if platform_conf is not None else [{"type": "aiocqhttp", "enable": True}]
+        self.stars = dict(stars or {})
+        self.registered_web_apis, self.prompts, self.calls = [], [], 0
+        if agent:
+            self.agent = types.SimpleNamespace()
+
+    def get_registered_star(self, name):
+        return self.stars.get(name)
+
+    def get_all_stars(self):
+        return list(self.stars.values())
+
+    def get_config(self, umo=None):
+        return {"admins_id": self.admins, "platform": self.platform_conf,
+                "provider_settings": {"streaming_response": False},
+                "agent_runner": {"config": {"compression": {"overflow_strategy": "llm_compress"}}}}
+
+    def get_provider_by_id(self, pid):
+        return types.SimpleNamespace(text_chat=lambda *a, **k: None) if pid == "cheap" else None
+
+    def register_web_api(self, route, fn, methods, desc):
+        self.registered_web_apis.append((route, fn, methods, desc))
+
+    async def get_current_chat_provider_id(self, umo):
+        return "fake"
+
+    async def llm_generate(self, chat_provider_id, prompt, system_prompt):
+        self.calls += 1
+        return types.SimpleNamespace(role="assistant", completion_text=json.dumps({"facts": []}))
+
+
+class Ev:
+    def __init__(self, uid, text="/记忆 体检", gid="", card="阿木", role="member", admin=False, post_type="message"):
+        self.uid, self.gid, self.card, self.admin = str(uid), str(gid), card, admin
+        self.message_str, self.is_at_or_wake_command = text, True
+        self._extra, self.result, self.call_llm = {"activated_handlers": []}, None, False
+        snd = {"user_id": uid, "card": card, "nickname": card, "role": role}
+        raw = {"message_type": "group" if gid else "private", "sender": snd, "message_id": "1", "self_id": BOT,
+               "message": [{"type": "text", "data": {"text": text}}]}
+        if post_type:
+            raw["post_type"] = post_type
+        self.message_obj = types.SimpleNamespace(message_id="1", raw_message=raw, message=[], self_id=BOT)
+        self.unified_msg_origin = f"napcat:GroupMessage:{gid}" if gid else f"napcat:FriendMessage:{uid}"
+
+    def get_sender_id(self):
+        return self.uid
+
+    def get_self_id(self):
+        return BOT
+
+    def get_group_id(self):
+        return self.gid
+
+    def get_sender_name(self):
+        return self.card
+
+    def get_platform_name(self):
+        return "aiocqhttp"
+
+    def get_platform_id(self):
+        return "napcat"
+
+    def get_extra(self, k=None, default=None):
+        return self._extra.get(k, default)
+
+    def set_extra(self, k, v):
+        self._extra[k] = v
+
+    def is_admin(self):
+        return self.admin
+
+    def get_result(self):
+        return self.result
+
+    def is_private_chat(self):
+        return not self.gid
+
+    def get_messages(self):
+        return []
+
+    def plain_result(self, t):
+        return t
+
+    def should_call_llm(self, v):
+        self.call_llm = bool(v)
+
+
+_n = [0]
+LIVE = []
+
+
+def make(cfg=None, ctx=None):
+    _n[0] += 1
+    StarTools.base = TMP / f"p{_n[0]}"
+    pl = MAIN.FatfishMemHyg(ctx or Ctx(), cfg if cfg is not None else {"extract": {"provider_id": "cheap", "daily_max": 20}})
+    LIVE.append(pl)
+    return pl
+
+
+async def run(gen):
+    out = []
+    async for x in gen:
+        out.append(x)
+    return "\n".join(str(x) for x in out)
+
+
+def ids(items):
+    return {x["id"]: x for x in items}
+
+
+def base():
+    """一份「都正常」的事实（单测直接喂给 core/checkup.py）"""
+    return {
+        # 版本号不写死（统一做法六.5）：照 main.py 的 VERSION（跟 metadata.yaml 一样，tests/test_docs.py 对）
+        "plugin": MAIN.PLUGIN_NAME, "name": "鱼力max · 记忆卫生", "version": "v" + str(MAIN.VERSION).lstrip("vV"), "astrbot": "4.29.4", "at": 1,
+        "booting": False,
+        "config": {"main": {"enabled": True, "private": True, "group": True, "groups": []}, "extract": {"daily_max": 20, "provider_id": "cheap"},
+                   "recall": {"reaction": True}},
+        "schema": SCHEMA, "mode": "standalone",
+        "platforms": {"configured": [{"type": "aiocqhttp", "enable": True}], "qq": [{"connected": True, "n": 1}]},
+        "session": None,
+        "caps": {"temp_part": True, "web": True, "steering": "same_sender", "steer_key": False, "run_end_reason": False, "plugin_hooks": True,
+                 "hook_filter": "session_plugin_config", "stream_seen": None},
+        "not_applicable": [("web_search", "本插件不用网页搜索")],
+        "model": {"provider_id": "cheap", "exists": True, "providers_loaded": True, "last_model": "cheap", "chat_model": False},
+        "spend": {"daily_max": 20, "booked": 3, "calls": 3, "left": 17, "tokens": {"in": 300, "hit": 0, "out": 50}, "est": False,
+                  "breaker_open": False, "streak": 0, "parse_fail": 0, "token_max": 0},
+        "store": {"readonly": False, "health": "", "broken": 0, "writable": True, "last_write_ago": 30, "last_write_hm": "13:40",
+                  "backup": "2026-11-26", "pending_health": ""},
+        "tz": {"source": "astrbot", "label": "北京时间", "ok": True, "warn": ""},
+        "profiles": [{"name": "默认", "cfg": {"admins_id": [WANG], "provider_settings": {"streaming_response": False},
+                                             "agent_runner": {"config": {"compression": {"overflow_strategy": "truncate_by_turns"}}}}}],
+        "lm": {"installed": False}, "others": [], "other_mode": "remind", "aiguard": {"installed": True, "api": True},
+        "progress": [], "here": "", "pending": {"scopes": 0, "lines": 0}, "lm_today": {}, "react_today": {},
+    }
+
+
+def one(f, fn):
+    got = fn(f)
+    return got if isinstance(got, list) else [got]
+
+
+def st(f, fn):
+    """这一条规则（可能出好几项）→ [(status, tip)]"""
+    return [(x["status"], bool(x.get("tip"))) for x in one(f, fn)]
+
+
+def mod(f, path, value):
+    f = copy.deepcopy(f)
+    cur = f
+    parts = path.split(".")
+    for p in parts[:-1]:
+        cur = cur.setdefault(p, {})
+    cur[parts[-1]] = value
+    return f
+
+
+async def main():
+    # ═════════ 1 每条规则：触发 / 不触发 ═════════
+    print("[1 每条规则触发、不触发各一例；出异常变 skip、不影响别的项]")
+    B = base()
+    rep_ok = CK.run_all(B)
+    probs = [x for x in rep_ok["items"] if x["status"] in ("error", "warn")]
+    check(not probs, "（准备）都正常的那份事实：没有错误 / 警告", [(x["id"], x["title"]) for x in probs])
+    check(all(all(k in x for k in FIELDS) for x in rep_ok["items"]) and all(x["status"] in CK.STATUS for x in rep_ok["items"])
+          and all(x["scope"] == "global" or x["scope"].startswith("group:") for x in rep_ok["items"]),
+          "每一项都是三.2 的那几个字段（id / group / status / title / now / why / fix / where / ref / scope）", rep_ok["items"][:1])
+    check(set(rep_ok) >= {"plugin", "name", "version", "astrbot", "at", "summary", "items"} and rep_ok["summary"]["error"] == 0,
+          "整份结果：plugin / name / version / astrbot / at / summary / items")
+    cases = [
+        ("版本", CK.chk_version, B, mod(B, "astrbot", "4.28.0"), "warn"),
+        ("版本（4.30 测试版也算测过）", CK.chk_version, mod(B, "astrbot", "4.30.0-beta.2"), mod(B, "astrbot", ""), "skip"),
+        ("平台：没有 aiocqhttp", CK.chk_platform, B, mod(mod(B, "platforms.qq", []), "platforms.configured", [{"type": "discord", "enable": True}]), "error"),
+        ("平台：没连上", CK.chk_platform, B, mod(B, "platforms.qq", [{"connected": False, "n": 0}]), "warn"),
+        ("平台：开机时还没加载", CK.chk_platform, B, mod(mod(B, "platforms.qq", []), "booting", True), "skip"),
+        ("总开关", CK.chk_enabled, B, mod(B, "config.main.enabled", False), "error"),
+        ("私聊、群里都关", CK.chk_enabled, B, mod(mod(B, "config.main.private", False), "config.main.group", False), "error"),
+        ("本轮临时段", CK.chk_temp_part, B, mod(B, "caps.temp_part", False), "error"),
+        ("面板", CK.chk_web, B, mod(B, "caps.web", False), "warn"),
+        ("运行中追加（4.30 认不出内部键：提示）", CK.chk_steering, mod(mod(B, "caps.steering", "any_sender"), "caps.steer_key", True),
+         mod(B, "caps.steering", "any_sender"), "tip"),
+        ("运行中追加（认不出规则）", CK.chk_steering, B, mod(B, "caps.steering", ""), "skip"),
+        ("插件装上 / 卸下", CK.chk_plugin_hooks, B, mod(B, "caps.plugin_hooks", False), "tip"),
+        ("提炼模型：留空（对话模型）", CK.chk_model, B, mod(B, "model.provider_id", ""), "warn"),
+        ("提炼模型：选的找不到了", CK.chk_model, B, mod(B, "model.exists", False), "warn"),
+        ("提炼模型：开机时模型还没加载", CK.chk_model, B, mod(mod(mod(B, "model.exists", False), "model.providers_loaded", False), "booting", True), "skip"),
+        ("提炼关着（每天 0 次）", CK.chk_model, B, mod(B, "config.extract.daily_max", 0), "tip"),
+        ("花费：熔断", CK.chk_spend, B, mod(B, "spend.breaker_open", True), "warn"),
+        ("花费：格式认不出", CK.chk_spend, B, mod(B, "spend.parse_fail", 2), "warn"),
+        ("花费：今天用完", CK.chk_spend, B, mod(B, "spend.left", 0), "tip"),
+        ("花费：token 到上限", CK.chk_spend, B, mod(mod(B, "spend.token_max", 100), "spend.left", 3), "tip"),
+        ("存档：只读", CK.chk_store, B, mod(B, "store.readonly", True), "error"),
+        ("存档：写不进去", CK.chk_store, B, mod(B, "store.writable", False), "error"),
+        ("存档：坏过", CK.chk_store, B, mod(B, "store.health", "存档坏过，已经用 2026-11-25 的备份恢复了"), "warn"),
+        ("存档：pending 坏过", CK.chk_store, B, mod(B, "store.pending_health", "坏过"), "warn"),
+        ("存档：留着以前的坏档", CK.chk_store, B, mod(B, "store.broken", 2), "tip"),
+        ("时区", CK.chk_tz, B, mod(B, "tz.warn", "时区「Asia/Beijing」认不出：本插件按北京时间算"), "warn"),
+        ("时区：AstrBot 没配", CK.chk_tz, B, mod(B, "tz.warn", "AstrBot 没配时区：按北京时间算"), "tip"),
+        ("LivingMemory 还在初始化", CK.chk_lm,
+         mod(B, "lm", {"installed": True, "found": True, "mode": "auto", "version": "2.15.0", "write": True, "write_on": True}),
+         mod(B, "lm", {"installed": True, "found": True, "mode": "auto", "version": "2.15.0", "write": False, "write_on": True,
+                       "write_why": CK.LM_NOT_READY}), "skip"),
+        ("上下文压缩（4.29 的键）", CK.chk_compress, B,
+         mod(B, "profiles", [{"name": "默认", "cfg": {"agent_runner": {"config": {"compression": {"overflow_strategy": "llm_compress"}}}}}]), "tip"),
+        ("上下文压缩（4.30 的键）", CK.chk_compress, mod(mod(B, "astrbot", "4.30.0b2"), "profiles",
+                                                     [{"name": "默认", "cfg": {"agent": {"config": {"compression": {"overflow_strategy": "truncate_by_turns"}}}}}]),
+         mod(mod(B, "astrbot", "4.30.0b2"), "profiles", [{"name": "默认", "cfg": {"agent": {"config": {"compression": {"overflow_strategy": "llm_compress"}}}}}]),
+         "tip"),
+        ("流式输出", CK.chk_streaming, B, mod(B, "profiles", [{"name": "默认", "cfg": {"provider_settings": {"streaming_response": True}}}]), "tip"),
+        ("AstrBot 管理员里没有 QQ 号", CK.chk_admins, B, mod(B, "profiles", [{"name": "默认", "cfg": {"admins_id": ["astrbot"]}}]), "tip"),
+        ("LivingMemory 设成不管它", CK.chk_lm, B, mod(B, "lm", {"installed": True, "mode": "ignore", "version": "2.15.0"}), "warn"),
+        ("LivingMemory 写入前过滤没挂上", CK.chk_lm,
+         mod(B, "lm", {"installed": True, "found": True, "mode": "auto", "version": "2.15.0", "tier": "tested", "write": True, "write_on": True}),
+         mod(B, "lm", {"installed": True, "found": True, "mode": "auto", "version": "3.1.0", "tier": "out", "write": False, "write_on": True,
+                       "write_why": "版本 3.1.0 不在测过的范围"}), "warn"),
+        ("LivingMemory 写入前过滤关着", CK.chk_lm, B,
+         mod(B, "lm", {"installed": True, "found": True, "mode": "auto", "version": "2.15.0", "write": False, "write_on": False}), "warn"),
+        ("LivingMemory 召回后按遗忘曲线没在做", CK.chk_lm,
+         mod(B, "lm", {"installed": True, "found": True, "mode": "auto", "version": "2.15.0", "write": True, "write_on": True, "recall_on": True,
+                       "recall": True}),
+         mod(B, "lm", {"installed": True, "found": True, "mode": "auto", "version": "2.15.0", "write": True, "write_on": True, "recall_on": True,
+                       "recall": False, "recall_why": "它的注入格式变了，没在做"}), "warn"),
+        ("别的长期记忆插件（只提醒）", CK.chk_others, B, mod(B, "others", [{"key": "mnemosyne", "name": "Mnemosyne 长期记忆", "off": "停用它"}]), "warn"),
+        ("别的长期记忆插件（让路）", CK.chk_others, B,
+         mod(mod(B, "others", [{"key": "mnemosyne", "name": "Mnemosyne 长期记忆", "off": "停用它"}]), "other_mode", "guard_only"), "tip"),
+        ("认 AI 没装", CK.chk_aiguard, B, mod(B, "aiguard", {"installed": False, "api": False}), "tip"),
+        ("「你记错了」管不管用", CK.chk_reaction, B, mod(B, "config.recall.reaction", False), "tip"),
+        ("数字配置超出范围", CK.chk_numbers, B, mod(B, "config.extract.daily_max", 99999), "warn"),
+        ("模糊门槛比清楚还大", CK.chk_numbers, B, mod(mod(B, "config.forget.fuzzy", 0.3), "config.forget.faint", 0.6), "warn"),
+    ]
+    for title, fn, ok_f, bad_f, want in cases:
+        a, b_ = st(ok_f, fn), st(bad_f, fn)
+        good = all(s == "ok" and not t for s, t in a)
+        hit = any((s, t) == (("ok", True) if want == "tip" else (want, False)) or (want != "tip" and s == want) for s, t in b_)
+        check(good and hit, f"{title}：不触发 → 正常；触发 → {CK.TIP if want == 'tip' else CK.STATUS_NAME[want]}", (a, b_))
+    nq = one(mod(mod(B, "platforms.qq", []), "platforms.configured", [{"type": "discord", "enable": True}]), CK.chk_platform)[0]
+    nq2 = one(mod(mod(B, "platforms.qq", []), "platforms.configured", [{"type": "aiocqhttp", "enable": False}]), CK.chk_platform)[0]
+    check("没配 QQ 平台" in nq["now"] and nq2["status"] == "error" and "没启用" in nq2["now"], "平台：没配 / 配了没启用，说得分得开", (nq, nq2))
+    check(CK.LM_NOT_READY == LMH.NOT_READY, "「它还没初始化好」跟 lmhook 那边是同一句（体检认得出 LivingMemory 还在初始化）")
+    s0 = mod(B, "session", {"checked": 3, "hits": []})
+    s1 = mod(B, "session", {"checked": 3, "hits": [{"show": "群#abcd", "g": "abcdefghijkl", "plugin_off": True},
+                                                   {"private": True, "llm_off": True}]})
+    it0, it1 = one(s0, CK.chk_session), one(s1, CK.chk_session)
+    check(one(B, CK.chk_session) == [] and st(s0, CK.chk_session) == [("ok", False)]
+          and [(x["status"], bool(x.get("tip")), x["scope"]) for x in it1] == [("ok", True, "group:群#abcd"), ("ok", True, "global")],
+          "会话覆盖：4.29（None）不报；4.30 读到了才报（提示；群的那条只给本群看，私聊的只给总数）", (it0, it1))
+    na = one(B, CK.chk_na)
+    check([x["status"] for x in na] == ["skip"] and "不用网页搜索" in na[0]["now"], "统一做法里本插件用不到的：灰色「查不了」，不算问题", na)
+    pg = mod(mod(B, "progress", [{"show": "群#abcd", "g": "abcdefghijkl", "rounds": 3, "text": "这里攒了 3 轮聊天还没整理：还差 7 轮会整理一次。"}]),
+             "pending", {"scopes": 1, "lines": 3})
+    ip = one(pg, CK.chk_progress)
+    check(len(ip) == 2 and ip[1]["scope"] == "group:群#abcd" and "还差 7 轮" in ip[1]["now"] and one(mod(pg, "mode", "lm"), CK.chk_progress) == [],
+          "攒了几句：全局一条总数 + 每个攒着的群一条（只给本群看）；LivingMemory 在记时不报", ip)
+    lw = mod(mod(B, "lm", {"installed": True, "found": True, "write": True}), "lm_today", {"cleaned": 3, "profile_dropped": 2})
+    iw = one(lw, CK.chk_lm_wash)
+    check(one(B, CK.chk_lm_wash) == [] and "洗了 3 次" in iw[0]["now"] and "用户档案的更新拦下 2" in iw[0]["now"],
+          "LivingMemory 档案洗了几条：挂着写入前过滤时才报", iw)
+    rr = one(mod(B, "react_today", {"correct": 2, "avoid": 1}), CK.chk_reaction)
+    check("说记错了 2 次" in rr[0]["now"] and "别提了 1 次" in rr[0]["now"], "「你记错了」「别提了」：今天认了几次", rr)
+    broken = mod(B, "store", CK.Err("PermissionError"))
+
+    def boom(_f):
+        raise RuntimeError("坏了 10001")
+
+    rb = CK.run_all(broken, checks=CK.CHECKS + (("own.boom", CK.G_OWN, "会出错的一项", boom),))
+    ib = ids(rb["items"])
+    check(ib["store"]["status"] == "skip" and "查不了" in ib["store"]["now"] and ib["own.boom"]["status"] == "skip"
+          and "10001" not in ib["own.boom"]["now"] and ib["core.version"]["status"] == "ok" and len(rb["items"]) == len(rep_ok["items"]) + 1,
+          "某一样事实读不出来 / 某一项抛异常：那一项变 skip「这一项查不了」（原因里的号码打掉），别的项照常", (ib["store"], ib["own.boom"]))
+
+    # ═════════ 2 plugin: 引用、中文名、高级项 ═════════
+    print("\n[2 plugin: 引用都在 _conf_schema.json 里、中文名一字不差、高级项写了「先打开「显示高级项」」]")
+    worst = [f_ for _t, _fn, _o, f_, _w in cases]
+    items = []
+    for f_ in [B] + worst + [s1, pg, lw]:
+        items += CK.run_all(f_)["items"]
+    refd = [x for x in items if x.get("refs") or str(x.get("ref") or "").startswith("plugin:")]
+
+    def ref_problems(xs, schema):
+        out = []
+        for x in xs:
+            for r in x.get("refs") or [x["ref"]]:
+                key = r.split(":", 1)[1]
+                node = CK.node_of(key, schema)[1]
+                if node is None:
+                    out.append((x["id"], r, "schema 里没有"))
+                    continue
+                if f"「{node['description']}」" not in x["where"]:
+                    out.append((x["id"], r, "中文名对不上", x["where"]))
+                if CK.is_adv(key, schema) and CK.ADV not in x["where"]:
+                    out.append((x["id"], r, "高级项没写先打开", x["where"]))
+                if not x["where"].startswith("本插件配置 → "):
+                    out.append((x["id"], r, "没写本插件配置", x["where"]))
+        return out
+
+    bad = ref_problems(refd, SCHEMA)
+    check(refd and not bad, f"体检里 {len(refd)} 项带 plugin: 引用：都在 schema 里、中文名一字不差、高级项写了「（先打开「显示高级项」）」", bad)
+    check(len({r for x in refd for r in x.get("refs") or [x["ref"]]}) >= 10, "（覆盖面）触发的那几项里提到了十来个不同的配置项",
+          sorted({r for x in refd for r in x.get("refs") or [x["ref"]]}))
+    fbad = []
+    rows = CK.faq_rows(SCHEMA)
+    for e in rows:
+        for fx in e["fix"]:
+            r = fx["ref"]
+            if r.startswith("plugin:"):
+                key = r.split(":", 1)[1]
+                node = CK.node_of(key, SCHEMA)[1]
+                if node is None or fx["name"] != node.get("description") or f"「{node['description']}」" not in fx["where"]:
+                    fbad.append((e["id"], r))
+                elif CK.is_adv(key, SCHEMA) != (CK.ADV in fx["where"]):
+                    fbad.append((e["id"], r, "高级项"))
+            elif r.startswith("astrbot:") and r.split(":", 1)[1] not in CK.ASTR_WHERE:
+                fbad.append((e["id"], r, "AstrBot 位置没写"))
+    check(not fbad and rows[0]["symptom"].startswith("装了没反应") and "/记忆 体检" in rows[-1]["look"],
+          f"「哪里不对」表（{len(rows)} 行）：引用都在、中文名一字不差、高级项写了先打开；第一行「装了没反应」，最后一行指向体检", fbad)
+    check(set(CK.faq_refs()) <= {f"plugin:{g}.{k}" for g, v in SCHEMA.items() if v.get("type") == "object" for k in v["items"]}
+          | {f"astrbot:{k}" for k in CK.ASTR_WHERE}, "「哪里不对」表提到的配置项都存在")
+    # 哪些是高级项：照 AstrBot 的显示规则另外算一遍（condition 只看同一层），跟 is_adv 对得上
+    shown = []
+    for g, v in SCHEMA.items():
+        if v.get("type") != "object" or v.get("condition"):
+            continue
+        for k, it in v["items"].items():
+            if k != "show_advanced" and not it.get("condition"):
+                shown.append(f"{g}.{k}")
+    leaves = [f"{g}.{k}" for g, v in SCHEMA.items() if v.get("type") == "object" for k in v["items"] if k != "show_advanced"]
+    mism = [k for k in leaves if CK.is_adv(k, SCHEMA) == (k in shown)]
+    check(not mism and len(shown) == 6, "is_adv 跟 AstrBot 的显示规则对得上（新手默认看得到的正好那 6 项不算高级）", (mism, shown))
+    mut = copy.deepcopy(SCHEMA)
+    mut["extract"]["items"]["provider_id"]["description"] = "改了名字的提炼模型"
+    xm = [dict(x, where=x["where"].replace(SCHEMA["extract"]["items"]["provider_id"]["description"], "写死的老名字")) for x in refd]
+    xa = [dict(x, where=x["where"].replace(CK.ADV, "")) for x in refd]
+    xm2 = next(x for x in CK.run_all(mod(mod(B, "model.provider_id", ""), "schema", mut))["items"] if x["id"] == "model.extract")
+    check(ref_problems(xm, SCHEMA) and ref_problems(xa, SCHEMA) and "「改了名字的提炼模型」" in xm2["where"],
+          "回退检查：where 里写死了老名字、高级项漏了「先打开」→ 上面那条报得出来；schema 改了名，where 跟着现取")
+
+    # ═════════ 3 聊天文字 ═════════
+    print("\n[3 聊天文字：最多 6 条、错误在前、群里只给全局和本群的、不出现号码和群名]")
+    many = mod(mod(mod(mod(mod(mod(mod(B, "config.main.enabled", False), "caps.temp_part", False), "caps.web", False), "model.provider_id", ""),
+                       "spend.parse_fail", 1), "store.health", "坏过"), "astrbot", "4.28.0")
+    many = mod(many, "session", {"checked": 2, "hits": [{"show": "群#abcd", "g": "abcdefghijkl", "plugin_off": True},
+                                                        {"show": "群#wxyz", "g": "wxyzwxyzwxyz", "llm_off": True}]})
+    rm = CK.run_all(many)
+    txt = CK.to_chat(rm, CK.visible(rm["items"], g="abcdefghijkl"))
+    tagged = re.findall(r"^【(错误|警告|提示)】(\d+)\.", txt, re.M)
+    check(len(tagged) == 6 and tagged[0][0] == "错误" and [n for _t, n in tagged] == [str(i) for i in range(1, 7)] and "还有 " in txt,
+          "最多列 6 条、错误在前、编号连着；多的写「还有 N 条」", txt)
+    order = [t for t, _n in tagged]
+    check(order == sorted(order, key=["错误", "警告", "提示"].index), "错误 → 警告 → 提示", order)
+    vis = CK.visible(rm["items"], g="abcdefghijkl")
+    check(any(x.get("_g") == "abcdefghijkl" for x in vis) and not any(x.get("_g") == "wxyzwxyzwxyz" for x in vis)
+          and all(x["scope"] == "global" or x.get("_g") == "abcdefghijkl" for x in vis),
+          "群里只给 global 和本群的（别的群的那条不给）", [(x["id"], x["scope"]) for x in vis if x["scope"] != "global"])
+    check(not re.search(r"\d{5,}", txt) and "只读，没改任何设置" in txt and not re.search("[\U0001F300-\U0001FAFF]", txt),
+          "没有 5 位以上的数字、没有 emoji；末行写「只读，没改任何设置」", txt[-200:])
+    allp = CK.to_chat(rm, CK.visible(rm["items"], all_=True), max_items=CK.PRIVATE_MAX)
+    check("群#wxyz" in allp and "群#abcd" in allp, "私聊里的 AstrBot 管理员：全部都给（群也只写编码）", allp)
+    cl = CK.to_chat(rep_ok)
+    check("没发现问题" in cl and "【" not in cl and "正常：" in cl, "全正常：只说「没发现问题」+ 正常的几项", cl)
+    check(CK.summary_line(rm["items"]).startswith("体检：") and "项错误" in CK.summary_line(rm["items"])
+          and CK.summary_line(rep_ok["items"]) == "体检：没发现问题（发 /记忆 体检 看）", "一句话汇总（面板顶栏用）")
+
+    # ═════════ 4 权限、节流、缓存（真的 main.py）═════════
+    print("\n[4 /记忆 体检：谁能用、30 秒只回一次、结果缓存 60 秒]")
+    ctx = Ctx(stars={"astrbot_plugin_fatfish_aiguard": types.SimpleNamespace(activated=True, star_cls=types.SimpleNamespace(
+        is_bot=lambda uid: str(uid) == BOTX))})
+    pl = make(None, ctx)
+    pl.mem.store.add({"id": "fck1", "text": "阿木 养了一只橘猫", "uid": AMU, "who": "阿木", "scope": f"napcat:GroupMessage:{G1}",
+                      "ts": time.time(), "said": time.time(), "status": "active", "kind": "fact", "imp": 3, "lvl": 3, "g": 1.0, "lr": time.time()})
+    pl.mem.pending[f"napcat:GroupMessage:{G1}"] = {"lines": [{"mid": "1", "uid": AMU, "name": "阿木", "role": "user", "text": "在吗",
+                                                              "ts": time.time()}], "last": time.time(), "fail_at": 0.0, "fails": 0}
+    out_admin = await run(pl.cmd_checkup(Ev(WANG, gid="", card="老王", admin=True)))
+    check(out_admin.startswith("鱼力max · 记忆卫生") and "体检（AstrBot 4.29.4）" in out_admin and "只读" in out_admin,
+          "AstrBot 管理员私聊：能用（私聊里看全部）", out_admin[:200])
+    out_flag = await run(pl.cmd_checkup(Ev(AMU, gid=G2, card="阿木", admin=True)))
+    check(out_flag.startswith("鱼力max"), "AstrBot 管理员在群里（不是群主、群管理员）：也能用", out_flag[:80])
+    out_owner = await run(pl.cmd_checkup(Ev(OWNER, gid=G1, card="阿珍", role="owner")))
+    check(out_owner.startswith("鱼力max") and "攒了 1 轮" in out_owner and fk.find_raw_ids(out_owner) == [] and G1 not in out_owner,
+          "本群群主（原始事件里 role=owner）：在本群能用；本群「攒了几句」那条列出来（提示）；没有号码、群号", out_owner)
+    out_adm = await run(pl.cmd_checkup(Ev("50005", gid="7003", card="阿亮", role="admin")))
+    check(out_adm.startswith("鱼力max"), "群管理员（role=admin）：在本群能用", out_adm[:80])
+    out_fake = await run(pl.cmd_checkup(Ev("50006", gid="7004", card="群主", role="member")))
+    check(out_fake == CM.DENY, "名片改成「群主」的普通群友：被拒（只认 QQ 给的身份）", out_fake)
+    out_fake2 = await run(pl.cmd_checkup(Ev("50007", gid="7005", card="管理员", role="owner", post_type=None)))
+    check(out_fake2 == CM.DENY, "别的插件拼的假事件（没有 post_type）写着 role=owner：不算", out_fake2)
+    out_priv = await run(pl.cmd_checkup(Ev(XC, gid="", card="小橙")))
+    check(out_priv == CM.DENY, "私聊里的普通人：被拒（私聊没有群身份）", out_priv)
+    out_bot = await run(pl.cmd_checkup(Ev(BOTX, gid="7006", card="小机", role="admin")))
+    check(out_bot == CM.DENY, "认 AI 认出来的别家机器人（就算是群管理员）：被拒", out_bot)
+    ev_again = Ev("50008", gid=G1, card="阿亮", role="admin")
+    again = await run(pl.cmd_checkup(ev_again))
+    check(again == "" and ev_again.call_llm is True, "同一个群 30 秒内只回一次（换个管理员也不再回）；不回的那次也不把这一句交给模型", again)
+    deny2 = await run(pl.cmd_checkup(Ev("50006", gid="7004", card="群主", role="member")))
+    check(deny2 == "", "被拒的那句同一个人 30 秒内也只回一次", deny2)
+    for k in list(pl.checkup._said):
+        pl.checkup._said[k] -= 31
+    again2 = await run(pl.cmd_checkup(Ev(OWNER, gid=G1, card="阿珍", role="owner")))
+    check(again2.startswith("鱼力max"), "过了 30 秒：又能回了", again2[:60])
+    r1 = pl.checkup.report()
+    r2 = pl.checkup.report()
+    ts0 = pl.checkup._cache[0]
+    pl.checkup._cache = (ts0 - 61, r1)
+    r3 = pl.checkup.report()
+    r4 = pl.checkup.report(force=True)
+    check(r1 is r2 and r3 is not r1 and r4 is not r3, "结果缓存 60 秒（过了 60 秒、force=1 重新查）")
+    grp_items = CK.visible(pl.checkup.report()["items"], g=pl.mem.masker.key("g", G1))
+    check(all(x["scope"] == "global" or x.get("_g") == pl.mem.masker.key("g", G1) for x in grp_items),
+          "群里看到的只有全局项和本群的", [(x["id"], x["scope"]) for x in grp_items if x["scope"] != "global"])
+
+    # ═════════ 5 开机日志、只读 ═════════
+    print("\n[5 开机日志：只有问题行 + 一行汇总；只读]")
+    pb = make({"extract": {"provider_id": "", "daily_max": 99999}}, Ctx(plats=[], platform_conf=[]))
+    disk_before = sorted(p_.name for p_ in Path(pb.data_dir).iterdir()) if Path(pb.data_dir).exists() else []
+    cfg_before = copy.deepcopy(dict(pb.config))
+    LOG.lines.clear()
+    rb2 = await pb.checkup.boot("开机")
+    got = [m_ for _lv, m_ in LOG.lines if m_.startswith("[记忆卫生]")]
+    probs2 = [x for x in rb2["items"] if x["status"] in ("error", "warn")]
+    check(len(got) == len(probs2) + 1 and all("体检【" in x for x in got[:-1]) and "体检（开机）：" in got[-1] and len(probs2) >= 3,
+          f"开机日志：只有问题行（{len(probs2)} 条：没有 QQ 平台、提炼用对话模型、数字超范围…）+ 最后一行汇总", got)
+    check(all(lv == "warning" for lv, m_ in LOG.lines[:-1] if m_.startswith("[记忆卫生] 体检【")) and not any("【正常】" in x or "【提示】" in x for x in got),
+          "问题行是 warning；正常的、提示的不进日志", got[-2:])
+    LOG.lines.clear()
+    pb.mem._xstate()["model"] = "othermodel"   # 「现在」那半句变了（最近一次用的模型），还是同一项
+    await pb.checkup.boot("平台加载完")
+    got2 = [m_ for _lv, m_ in LOG.lines if m_.startswith("[记忆卫生]")]
+    check(len(got2) == 1 and "体检（平台加载完）：" in got2[0], "第二次（平台加载完）：同一项 30 分钟内不重复记（「现在」变了也算同一项），只记汇总", got2)
+    pb.checkup._logged = {k: v - 1801 for k, v in pb.checkup._logged.items()}
+    LOG.lines.clear()
+    await pb.checkup.boot("开机")
+    check(len([m_ for _lv, m_ in LOG.lines if "体检【" in m_]) == len(probs2), "过了 30 分钟：照样再记", LOG.lines[-2:])
+    disk_after = sorted(p_.name for p_ in Path(pb.data_dir).iterdir()) if Path(pb.data_dir).exists() else []
+    check(pb.context.calls == 0 and dict(pb.config) == cfg_before and disk_before == disk_after,
+          "体检只读：没调模型、没改配置、没多写文件", (pb.context.calls, disk_before, disk_after))
+    pboot = make(None, Ctx(plats=[]))
+    rbt = await pboot.checkup.boot("开机", booting=True)
+    plat = ids(rbt["items"])["core.platform"]
+    check(plat["status"] == "skip" and "开机" in plat["now"], "冷启动开机那一次：平台还没加载 → 记「查不了」（不误报错误）", plat)
+    t = pb.checkup.schedule("开机", delay=30)
+    t2 = pb.checkup.schedule("开机", delay=30)
+    check(t is not None and t is t2 and t in pb.checkup.tasks, "同一个时机还没跑的那个在：不再起第二个（几个平台一起加载完只跑一次）")
+    await pb.terminate()
+    await asyncio.sleep(0)
+    check(t.cancelled() or t.done(), "停用：还没跑的开机体检取消掉")
+
+    # ═════════ 6 面板 doctor 接口 ═════════
+    print("\n[6 面板 doctor 接口（GET）：三.2 的结构 + 「哪里不对」，打码]")
+    pw = make(None, Ctx())
+    routes = {r[0]: r[2] for r in pw.context.registered_web_apis}
+    check(routes.get(f"/{MAIN.PLUGIN_NAME}/doctor") == ["GET"] and pw.web_ok, "注册了 doctor（GET）", routes)
+    pw.mem.pending[f"napcat:GroupMessage:{G1}"] = {"lines": [{"mid": "1", "uid": AMU, "name": "阿木", "role": "user", "text": "在吗",
+                                                              "ts": time.time()}], "last": time.time(), "fail_at": 0.0, "fails": 0}
+    WEB.query.clear()
+    wd = await pw.web_doctor()
+    data = wd.get("data") or {}
+    blob = json.dumps(data, ensure_ascii=False)
+    check(wd.get("status") == "ok" and {"summary", "items", "faq", "line", "astrbot", "version"} <= set(data)
+          and all(all(k in x for k in FIELDS) for x in data["items"]) and "_g" not in blob,
+          "返回三.2 的结构 + 「哪里不对」表 + 一句话汇总；没有内部字段（_g）", sorted(data))
+    check(not any(re.search(rf"(?<!\d){x}(?!\d)", blob) for x in (AMU, G1)) and "阿木" not in blob and "群#" in blob,
+          "打码：没有号码、群号、名字（群写编码）", blob[:200])
+    WEB.query["force"] = "1"
+    c0 = pw.checkup._cache
+    await pw.web_doctor()
+    check(pw.checkup._cache is not c0, "带 force=1：重新查（面板「重新检查」）")
+    WEB.query.clear()
+    snap = pw.snapshot()
+    check(isinstance(snap.get("doctor"), dict) and {"error", "warn", "ok", "skip", "tip", "line"} <= set(snap["doctor"]),
+          "面板 state 里带体检条（只有数和一句话，第 9 批顶栏用）", snap.get("doctor"))
+    pw._closed = True
+    check((await pw.web_doctor()).get("status") == "error", "停了的旧实例：doctor 只说「停了」")
+    pw._closed = False
+
+    for p_ in LIVE:
+        try:
+            await p_.terminate()
+        except Exception as e_:  # noqa: BLE001
+            print("  terminate 出错：", repr(e_))
+
+
+asyncio.run(main())
+ok = sum(1 for c, _ in RES if c)
+bad = [m for c, m in RES if not c]
+print("\n" + "=" * 50 + f"\n  结果：{ok} 项过了" + (f"，{len(bad)} 项没过" if bad else "，全过"))
+for m in bad:
+    print("    -", m)
+sys.exit(1 if bad else 0)

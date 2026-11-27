@@ -13,14 +13,22 @@
     「自称管理员但不在名单里」；提炼时那一行标出来、记下的那条标冒充；/记忆 看（管理员能看别人的，别人不能）
   G 花费上限（测试里每天 4 次）：到了以后再攒够轮数也不叫模型，日志说一声
   H 面板接口：状态（今天调了几次）、钉住 / 忘掉 / 找回、没登录读不到、面板页认得出
+  N 复查补的几条路：/记忆 体检 的回复里没有测试号码和名字；机器人正在回（假模型故意慢）时同一私聊又来一句 → 照样进了攒着的聊天
+    （4.30 被并进正在回的那一轮、4.29.4 等它回完再走）；模型报错（假模型回 400）→ 报错文案不记成机器人说的话；
+    定时任务 / 后台任务 / 子代理交结果唤醒这里不测：tests/e2e_flow.py 的 T 一节用真 AstrBot 触发了测（单测 test_review §15 用假事件测）
 第二轮（重启，装上 LivingMemory —— 从 _ref_livingmemory 拷进临时目录，它缺的两个库装到临时目录，不动 venv）：
   I 重启以后记忆还在
   J 认出 LivingMemory、核对版本以后挂上「写入前过滤」；本插件自己的提炼暂停
   K 跟它聊到它总结 → 它的假模型总结里带推断、「明天」、ID 号 → 它库里存的已经洗干净（metadata 里有我们的小统计）
   L 召回后按遗忘曲线（测试里开着）：把它库里那条改成「很久以前写的、不重要」→ 下一轮它注入的那段被拿掉；明着问「还记得吗」→ 留着、标很模糊
   M 整个过程日志里没有本插件的 Traceback，LivingMemory 照常工作
-用法：python tests/e2e_astrbot.py [插件目录 默认上一层] [--keep] [--lm <LivingMemory 源码目录>] [--lm-deps <装好 networkx、pytz 的目录>]
-  不给 --lm 就找插件目录旁边的 _ref_livingmemory；找不到 / 依赖装不上 → 第二轮跳过（结果里写明没测）
+最后一条：隐私守护 —— 本插件打的日志行里没有测试用过的号码、群号、名字、群名。
+开机日志、LivingMemory 的版本都照 metadata.yaml 读（不写死）；astrbot 命令先找 python 旁边的（统一做法五.2）。
+这一轮新加的路（撤回、追加输入、重启不丢、写入卫生、流式、会话开关、体检、群管软删、面板、备份）在 tests/e2e_flow.py；
+和别的记忆插件一起装（测试里自己写的假 LivingMemory 2.15.0、Mnemosyne 空壳）在 tests/e2e_peers.py。
+用法：python tests/e2e_astrbot.py [插件目录 默认上一层] [--keep] [--alone（忽略）] [--lm <LivingMemory 源码目录>] [--lm-deps <装好 networkx、pytz 的目录>]
+  不给 --lm 就找插件目录旁边的 _ref_livingmemory；找不到 / 依赖装不上 → 第二轮跳过（结果里写明没测）。真 LivingMemory 要作者同意才跑；
+  不跑它、只读它的源码核对假 LivingMemory 照着写的那几样：tests/e2e_peers.py --lm-read <源码目录>（ast 解析，不 import、不运行）
   只在临时文件夹里跑：模型是假的、QQ 端是假的；第二轮要联网装两个小库（pip --target 到临时目录）
 人名、号码都是编的。
 """
@@ -60,13 +68,30 @@ _pos = [a for i, a in enumerate(sys.argv[1:], 1) if not a.startswith("--") and s
 PLUGIN_SRC = Path(_pos[0] if _pos else Path(__file__).resolve().parent.parent).resolve()
 KEEP = "--keep" in sys.argv
 PNAME = PLUGIN_SRC.name
-ASTRBOT = shutil.which("astrbot") or str(Path(sys.executable).parent / "astrbot")
+# astrbot 命令先找 python 旁边的（venv 里的那个），没有再找 PATH（统一做法五.2：只换 python 不改 PATH 时不混用两个版本）
+_NEAR = Path(sys.executable).parent / "astrbot"
+ASTRBOT = str(_NEAR) if _NEAR.exists() else (shutil.which("astrbot") or str(_NEAR))
+
+
+def _meta_version(d):
+    """metadata.yaml 里的版本号（「v0.1.0」）：开机日志、LivingMemory 那一轮的检测日志照这个找，不写死"""
+    try:
+        m = re.search(r"^version:\s*['\"]?([^'\"\s]+)", (Path(d) / "metadata.yaml").read_text(encoding="utf-8"), re.M)
+    except OSError:
+        return ""
+    return m.group(1) if m else ""
+
+
+VER = _meta_version(PLUGIN_SRC)
+VER = VER if not VER or VER.startswith("v") else "v" + VER
+BOOT = f"[记忆卫生] {VER} 已启用"
 LM_SRC = Path(_arg("--lm") or (PLUGIN_SRC.parent / "_ref_livingmemory")).resolve()
 LM_DEPS = _arg("--lm-deps")
 LM_NAME = "astrbot_plugin_livingmemory"
 SELF, AMU, XC, ADMIN, FAKE, AZ = 99999, 10001, 20002, 10009, 30003, 40004
 G1, G2 = 7001, 7002
-SECRET = "e2e-secret-0123456789abcdef0123456789"
+GROUP_NAMES = {G1: "鱼塘一号群", G2: "鱼塘二号群"}   # 编的群名：隐私守护里也搜（统一做法一.2：群名默认打码）
+SECRET = "e2e-secret-memhyg-abcdefghijklmnopqrstuvwxyz"   # 面板 jwt 的密钥（测试用；文件里不放 6 位以上的连续数字）
 RES = []
 TZ8 = dt.timezone(dt.timedelta(hours=8))
 
@@ -88,6 +113,36 @@ def free_port():
 LLM_PORT, WS_PORT, DASH_PORT = free_port(), free_port(), free_port()
 ROOT = Path(tempfile.mkdtemp(prefix="astrbot-e2e-memhyg-"))
 extract_calls, chat_calls, lm_calls, emb_calls = [], [], [], []
+SLOW = max(1.0, float(os.environ.get("E2E_SLOW", "1") or 1))   # 机器忙时（CI、几个 e2e 一起跑）等待乘这个数
+_WALL0, _MONO0 = time.time(), time.monotonic()
+
+
+def now():
+    """测试这边自己排先后用的钟（跟 fakebot.now 一样）：起点照墙上的钟，往后按 time.monotonic() 走 —— WSL2 校时会把墙上的钟往回拨
+    一两秒，假 QQ 收到的回复会记得比发问之前取的时间还早、数不到。只比测试自己记的时间，不跟 AstrBot / 插件存档里的时间比"""
+    return _WALL0 + (time.monotonic() - _MONO0)
+
+
+slow_done, fail_calls = [], []
+# AstrBot 起来时端口被占了（它自己的日志里这么写：反向 WebSocket 是 OSError「Address already in use」，面板是「错误：端口 N 已被占用」）
+CLASH = ("Address already in use", "已被占用")
+
+
+class PortClash(RuntimeError):
+    """free_port 选好、到 AstrBot 真去绑之间端口被别人拿走了（几个 e2e 在同一台机器上一起跑时偶尔撞上）"""
+
+
+def repick_ports():
+    """撞端口了：换一组（反向 WebSocket、面板），写进 cmd_config.json，下一次启动用"""
+    global WS_PORT, DASH_PORT
+    WS_PORT, DASH_PORT = free_port(), free_port()
+    p = ROOT / "data" / "cmd_config.json"
+    cfg = json.loads(p.read_text(encoding="utf-8-sig"))
+    for pl in cfg.get("platform") or []:
+        if isinstance(pl, dict) and pl.get("id") == "napcat":
+            pl["ws_reverse_port"] = WS_PORT
+    cfg.setdefault("dashboard", {})["port"] = DASH_PORT
+    p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 # ───────────── 假模型 ─────────────
@@ -142,6 +197,12 @@ async def chat_completions(request):
     sysmsg = " ".join(_text_of(m) for m in msgs if m.get("role") == "system")
     last = _text_of(msgs[-1]) if msgs else ""
     allc = " ".join(_text_of(m) for m in msgs)
+    if "出错吧" in last and "整理长期记忆" not in sysmsg:   # N：模型报错（400 不重试），AstrBot 把报错文案当回复发出去
+        fail_calls.append(last)
+        return web.json_response({"error": {"message": "bad request (e2e)", "type": "invalid_request_error"}}, status=400)
+    if "慢一点" in allc and not slow_done and "整理长期记忆" not in sysmsg:   # N：故意慢一次（机器人正在回的时候他又发一句）
+        slow_done.append(now())
+        await asyncio.sleep(4 * SLOW)
     if "整理长期记忆" in sysmsg:
         extract_calls.append(last)
         text = "好的，下面是 JSON：\n```json\n" + json.dumps(fake_extract(last), ensure_ascii=False) + "\n```"
@@ -201,8 +262,11 @@ class FakeQQ:
         self.nicks = {SELF: "机器人", AMU: "阿木", XC: "小橙", ADMIN: "老王", FAKE: "王二", AZ: "阿珍"}
         self.new_sent = asyncio.Event()
 
-    async def connect(self):
+    async def connect(self, clash=None):
+        """连 AstrBot 的反向 WebSocket（0.5 秒试一次）。clash()：AstrBot 的日志说端口被占了 → 不再傻等，抛 PortClash（main 里换端口重来）"""
         for _ in range(240):
+            if clash is not None and clash():
+                raise PortClash("AstrBot 起来时端口被占了")
             try:
                 self.ws = await websockets.connect(
                     f"ws://127.0.0.1:{WS_PORT}/ws/", additional_headers={"X-Self-ID": str(SELF), "X-Client-Role": "Universal"}
@@ -235,7 +299,7 @@ class FakeQQ:
                         else str(msg)
                     )
                     key = ("g", int(p["group_id"])) if p.get("group_id") else ("p", int(p.get("user_id") or 0))
-                    self.sent.append((key, text, time.time()))
+                    self.sent.append((key, text, now()))   # 不用墙上的钟（now 的说明）
                     data = {"message_id": self.mid}
                     self.new_sent.set()
                 elif act == "get_group_member_info":
@@ -276,27 +340,28 @@ class FakeQQ:
             {
                 "post_type": "message", "message_type": "group", "sub_type": "normal", "message_id": self.mid,
                 "group_id": gid, "user_id": uid, "self_id": SELF, "time": int(time.time()), "font": 0, "raw_message": text,
-                "message": segs,
+                "message": segs, "group_name": GROUP_NAMES.get(gid, ""),
                 "sender": {"user_id": uid, "nickname": self.nicks.get(uid, str(uid)), "card": self.cards.get(uid, ""), "role": "member"},
             }
         )
 
     async def wait_reply(self, key, since, timeout=25.0):
-        end = time.time() + timeout
-        while time.time() < end:
+        """等 key 收到 since（now() 取的，不是 time.time()）以后的回复 → 那几条 / []"""
+        end = now() + timeout * SLOW   # 机器忙时（E2E_SLOW）多等一会儿
+        while now() < end:
             got = [s for s in self.sent if s[0] == key and s[2] >= since]
             if got:
                 return got
             self.new_sent.clear()
             try:
-                await asyncio.wait_for(self.new_sent.wait(), max(0.05, end - time.time()))
+                await asyncio.wait_for(self.new_sent.wait(), max(0.05, end - now()))
             except asyncio.TimeoutError:
                 pass
         return []
 
     async def ask(self, key, send, timeout=25.0):
         """发一句，等回复（返回最后一条回复的文字，没回 → ""）"""
-        t0 = time.time()
+        t0 = now()
         await send
         got = await self.wait_reply(key, t0, timeout)
         await asyncio.sleep(0.3)
@@ -346,12 +411,32 @@ def mem_json():
 
 
 def our_tracebacks(text):
-    return [c[:1500] for c in text.split("Traceback (most recent call last):")[1:] if "fatfish_memhyg" in c[:3000]]
+    """本插件的 Traceback：栈里有本插件代码的那几段（只看「  File …」那几行，后面别的日志里出现插件名不算 ——
+    N 故意让模型报错，AstrBot 自己的报错栈后面紧跟着本插件的日志）"""
+    out = []
+    for c in text.split("Traceback (most recent call last):")[1:]:
+        frames = [ln for ln in c[:6000].splitlines() if ln.lstrip().startswith("File ")]
+        if any("fatfish_memhyg" in ln for ln in frames):
+            out.append(c[:1500])
+    return out
+
+
+def pend_json():
+    p = ROOT / "data" / "plugin_data" / PNAME / "pending.json"
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def pend_lines(scope):
+    return ((pend_json().get("scopes") or {}).get(scope) or {}).get("lines") or []
 
 
 async def wait_for(fn, timeout=30.0, step=0.3):
-    end = time.time() + timeout
-    while time.time() < end:
+    """等 fn() 为真（超时乘 E2E_SLOW，截止时间按 now() 算，跟 fakebot.wait_for 一样）→ 那个值 / None"""
+    end = now() + timeout * SLOW
+    while now() < end:
         try:
             v = fn()
             if v:
@@ -445,20 +530,61 @@ async def main():
     runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", LLM_PORT).start()
-    env = dict(os.environ, ASTRBOT_ROOT=str(ROOT), DASHBOARD_PORT=str(DASH_PORT), PYTHONUNBUFFERED="1")
+    env = dict(os.environ, ASTRBOT_ROOT=str(ROOT), PYTHONUNBUFFERED="1")
     log = open(ROOT / "astrbot_stdout.log", "w", encoding="utf-8")
-    proc = subprocess.Popen([ASTRBOT, "run"], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
-    qq = FakeQQ()
+    cur = {"proc": None, "at": 0}   # 正在跑的 AstrBot 进程；这一次启动之前日志有多长（撞端口重来过的那次的行不算）
+
+    def since_start():
+        return log_text()[cur["at"]:]
+
+    def clash():
+        t_ = since_start()
+        return any(c in t_ for c in CLASH)
+
+    def stop_proc():
+        p_ = cur["proc"]
+        cur["proc"] = None
+        if p_ is None:
+            return
+        p_.terminate()
+        try:
+            p_.wait(20)
+        except Exception:
+            p_.kill()
+
+    async def launch(env_):
+        """起 AstrBot、连上假 QQ → 连上的 FakeQQ。撞端口了（几个 e2e 在同一台机器上一起跑时偶尔撞上）停掉、换一组端口重来，最多 3 次"""
+        for i in range(3):
+            log.flush()
+            cur["at"] = len(log_text())
+            cur["proc"] = subprocess.Popen([ASTRBOT, "run"], cwd=ROOT, env=dict(env_, DASHBOARD_PORT=str(DASH_PORT)),
+                                          stdout=log, stderr=subprocess.STDOUT)
+            q_ = FakeQQ()
+            try:
+                await q_.connect(clash=clash)
+                # 面板在平台之后才起：等它说「WebUI is ready」（或者说端口被占了）
+                await wait_for(lambda: clash() or "WebUI is" in since_start() or "WebUI disabled" in since_start(), 15, 0.3)
+                if not clash():
+                    return q_
+                await q_.ws.close()
+            except PortClash:
+                pass
+            print(f"  （AstrBot 起来时端口被别的程序占了：换一组端口重来，第 {i + 2} 次）", flush=True)
+            stop_proc()
+            repick_ports()
+        raise RuntimeError("连着 3 次端口都被占了")
+
+    qq = None
     lm_note = ""
     token = jwt.encode({"username": "astrbot", "exp": int(time.time()) + 7200}, SECRET, algorithm="HS256")
     hdr = {"Authorization": f"Bearer {token}"}
     P_AMU, P_ADMIN, GK = ("p", AMU), ("p", ADMIN), ("g", G1)
     try:
-        await qq.connect()
-        await wait_for(lambda: "[记忆卫生] v0.1.0 已启用" in log_text(), 90, 0.5)
+        qq = await launch(env)
+        await wait_for(lambda: BOOT in since_start(), 90, 0.5)
         await asyncio.sleep(1)
         t = log_text()
-        check(PNAME in t and "[记忆卫生] v0.1.0 已启用：单独用" in t and not our_tracebacks(t), "A AstrBot 起来了、插件加载了（单独用）、没有报错", t[-1500:])
+        check(PNAME in t and f"{BOOT}：单独用" in t and not our_tracebacks(t), f"A AstrBot 起来了、插件加载了（{BOOT}：单独用）、没有报错", t[-1500:])
 
         # ═════════ B 私聊攒 3 轮 → 提炼 ═════════
         print("\n[B 私聊聊 3 轮 → 提炼：存下来的已经洗干净]")
@@ -504,7 +630,7 @@ async def main():
         await qq.ask(P_AMU, qq.private(AMU, "在吗"))
         req = chat_calls[-1] if len(chat_calls) > n0 else ""
         check("别叫他「木头」" in req and "# 他明说过别提 / 别叫的" in req, "之后他每次说话，请求里都带「别叫他「木头」」", req[-400:])
-        check("记下禁忌：阿木 别叫他「木头」" in log_text(), "日志记了一笔")
+        check("记下禁忌：阿* 别叫他「木头」" in log_text() and "记下禁忌：阿木" not in log_text(), "日志记了一笔（名字打码：阿*）")
         await wait_for(lambda: len(extract_calls) >= 2, 8)
         n0 = len(chat_calls)
         await qq.ask(("g", G2), qq.group(G2, AMU, "大家好呀", at_bot=True))
@@ -563,9 +689,10 @@ async def main():
         dog = next((f for f in mem_json().get("facts", []) if "柯基" in f.get("text", "")), {})
         check(dog.get("uid") == str(XC) and dog.get("scope", "").endswith(f":GroupMessage:{G1}"), "群里记的按群存", dog)
         view = await qq.ask(GK, qq.group(G1, ADMIN, f"/记忆 看 {FAKE}"))
-        check("老王 说他是管理员" in view and "这个群里" in view, "管理员 /记忆 看 <QQ>：能看别人的（群里只看这个群的）", view)
+        check("老* 说他是管理员" in view and "老王" not in view and "这个群里" in view,
+              "管理员 /记忆 看 <QQ>：能看别人的（群里只看这个群的；回复发在群里，正文里的名字打码）", view)
         no = await qq.ask(GK, qq.group(G1, AZ, f"/记忆 看 {FAKE}"), timeout=4)
-        check("老王 说他是管理员" not in no, "不是管理员：看不了别人的", no)
+        check("说他是管理员" not in no, "不是管理员：看不了别人的", no)
         no2 = await qq.ask(GK, qq.group(G1, AZ, f"/记忆 删 1 {XC}"))
         check("只能删自己的" in no2 and dog.get("id") in [f["id"] for f in mem_json().get("facts", [])], "不是管理员：删不了别人的", no2)
 
@@ -575,7 +702,7 @@ async def main():
         check(n_ex == 4, f"到这里提炼了 4 次（私聊 3 次、群里 1 次）", n_ex)
         for i, (u, s) in enumerate(((XC, "柯基今天又拆家了"), (AZ, "晚上吃什么"), (XC, "柯基好可爱"))):
             await qq.ask(GK, qq.group(G1, u, s, at_bot=True))
-        await asyncio.sleep(2)
+        await asyncio.sleep(2 * SLOW)   # 等它（不该）叫模型、等日志那句：机器忙时多等（统一做法五.2）
         check(len(extract_calls) == 4, "又攒够 3 轮：到上限了，不叫模型", len(extract_calls))
         check("今天的提炼次数到上限了（4 次" in log_text(), "日志说了一声")
 
@@ -603,6 +730,35 @@ async def main():
                 d = await r.json(content_type=None)
             mine = await qq.ask(GK, qq.group(G1, XC, "/记忆 我的"))
             check("柯基" in mine and re.search(r"^#\d+ 小橙 家里养了一只柯基", mine, re.M), "面板里找回：又回来了", mine)
+            # 第 9 批：spend / doctor / list 接口；list 填完整 QQ 号搜得到、返回里只有打码的；默认返回里没有测试号码和名字
+            got9 = {}
+            for ep, params in (("state", None), ("spend", None), ("doctor", None), ("list", {"status": "all", "q": str(XC)})):
+                async with s.get(base + "/" + ep, headers=hdr, params=params) as r:
+                    got9[ep] = (r.status, await r.json(content_type=None))
+            check(all(st_ == 200 and (dd_ or {}).get("status") == "ok" and set(dd_) == {"status", "data"} for st_, dd_ in got9.values()),
+                  "GET state / spend / doctor / list：都只回 {status: ok, data}", {k: (v[0], str(v[1])[:120]) for k, v in got9.items()})
+            lst9 = (got9["list"][1] or {}).get("data") or {}
+            check(any("柯基" in x.get("text", "") for x in lst9.get("rows", [])) and lst9.get("q") == "[号]",
+                  "list 填完整 QQ 号：搜得到他的那条，搜的那个号也只回「[号]」", str(lst9)[:300])
+
+            def _no_ids(x):
+                if isinstance(x, dict):
+                    return {k: _no_ids(v) for k, v in x.items() if k != "id"}
+                if isinstance(x, list):
+                    return [_no_ids(v) for v in x]
+                return x
+
+            leak9 = {}
+            for ep, (_st, dd_) in got9.items():
+                raw9 = json.dumps(_no_ids((dd_ or {}).get("data")), ensure_ascii=False)
+                hit = [n for n in (SELF, AMU, XC, ADMIN, FAKE, AZ) if re.search(rf"(?<!\d){n}(?!\d)", raw9)]
+                hit += [n for n in ("阿木", "小橙", "老王", "王二", "阿珍") if n in raw9]
+                if hit:
+                    leak9[ep] = hit
+            check(not leak9, "面板接口默认的返回里：没有测试号码和名字（隐私守护）", leak9)
+            async with s.post(base + "/action", headers=hdr, json={"op": "no_such_op"}) as r:
+                d = await r.json(content_type=None)
+            check(r.status == 200 and (d or {}).get("status") == "error" and set(d) == {"status", "message"}, "POST action：不认识的 op 报错（只回 status / message）", d)
             async with s.get(base + "/state") as r:
                 check(r.status in (401, 403), f"没登录读不到（{r.status}）")
             async with s.get(f"http://127.0.0.1:{DASH_PORT}/api/v1/plugins/{PNAME}/views/panel", headers=hdr) as r:
@@ -615,29 +771,57 @@ async def main():
                 async with s.get(full, headers=hdr) as r2:
                     html = await r2.text()
                 check(r2.status == 200 and "记忆卫生" in html and "bridge-sdk.js" in html, "面板页 HTML 拿得到、桥接脚本插上了", html[:200])
+        # ═════════ N 复查补的几条路 ═════════
+        print("\n[N 体检回复不漏号码；正在回时又来一句；模型报错不记成它说的话]")
+        doc = await qq.ask(P_ADMIN, qq.private(ADMIN, "/记忆 体检"), timeout=25)
+        leak_doc = [n for n in (SELF, AMU, XC, ADMIN, FAKE, AZ, G1, G2) if re.search(rf"(?<!\d){n}(?!\d)", doc)]
+        leak_doc += [n for n in ("阿木", "小橙", "老王", "王二", "阿珍") if n in doc]
+        check(doc.startswith("鱼力max · 记忆卫生") and "体检" in doc and "只读" in doc and not leak_doc,
+              "/记忆 体检（AstrBot 管理员私聊）：有回复；回复里搜不到测试号码、名字（统一做法三）", (leak_doc, doc[:300]))
+        t_a = now()   # 只跟假 QQ 记的回复时间比（now 的说明）
+        await qq.private(AMU, "慢一点：我最近在学画画")
+        await wait_for(lambda: slow_done, 15, 0.1)
+        await asyncio.sleep(0.5)
+        await qq.private(AMU, "顺便说一下我养了一只仓鼠")
+        await qq.wait_reply(P_AMU, t_a, 40)
+        got_n = await wait_for(lambda: [x for x in pend_lines(f"napcat:FriendMessage:{AMU}") if "仓鼠" in x.get("text", "")], 30, 0.5)
+        check(slow_done and got_n and got_n[0].get("role") == "user" and got_n[0].get("uid") == str(AMU),
+              "机器人正在回（假模型故意慢 4 秒）时同一私聊又来一句：照样进了攒着的聊天（4.30 被并进正在回的那一轮也记得上）",
+              (len(slow_done), [x.get("text") for x in pend_lines(f"napcat:FriendMessage:{AMU}")][-5:]))
+        n_fail = len(fail_calls)
+        t_e = now()
+        await qq.private(AMU, "出错吧，看看会怎样")
+        await wait_for(lambda: len(fail_calls) > n_fail, 20, 0.2)
+        await qq.wait_reply(P_AMU, t_e, 20)
+        await asyncio.sleep(6 * SLOW)   # 存档循环 5 秒写一次 pending.json
+        heads = ("LLM 响应错误", "LLM response error", "Error occurred", "LLM 请求失败", "LLM request failed", "All chat models failed", "bad request")
+        bot_err = [x.get("text") for x in pend_lines(f"napcat:FriendMessage:{AMU}") if x.get("role") == "assistant" and any(h in str(x.get("text")) for h in heads)]
+        user_err = [x for x in pend_lines(f"napcat:FriendMessage:{AMU}") if "出错吧" in x.get("text", "")]
+        check(len(fail_calls) > n_fail and user_err and not bot_err,
+              "模型报错（假模型回 400；4.29.4 是 GENERAL_RESULT、4.30 是带 _llm_error_code 的 LLM_RESULT）：报错文案不记成机器人说的话",
+              (len(fail_calls) - n_fail, bot_err, [x.get("text") for x in pend_lines(f"napcat:FriendMessage:{AMU}")][-4:]))
+        check(True, "（定时任务 / 后台任务 / 子代理交结果唤醒：这里不测，tests/e2e_flow.py 的 T 一节用真 AstrBot 触发了测）")
         await asyncio.sleep(6)
         t = log_text()
         check(not our_tracebacks(t), "第一轮：日志里没有本插件的 Traceback", our_tracebacks(t)[:1])
 
         # ═════════ 第二轮：重启 + LivingMemory ═════════
         print("\n[第二轮：重启，装上 LivingMemory]")
-        proc.terminate()
-        proc.wait(20)
+        stop_proc()
         await qq.ws.close()
         can, deps, lm_note = setup_lm()
         if not can:
             print(f"  （LivingMemory 这一轮没测：{lm_note}）")
         env2 = dict(env, PYTHONPATH=str(deps)) if can else env
-        proc = subprocess.Popen([ASTRBOT, "run"], cwd=ROOT, env=env2, stdout=log, stderr=subprocess.STDOUT)
-        qq = FakeQQ()
-        await qq.connect()
-        await wait_for(lambda: log_text().count("[记忆卫生] v0.1.0 已启用") >= 2, 120, 0.5)
+        qq = await launch(env2)
+        await wait_for(lambda: BOOT in since_start(), 120, 0.5)
         await asyncio.sleep(1)
         mine = await qq.ask(GK, qq.group(G1, XC, "/记忆 我的"))
         check("柯基" in mine, "I 重启以后：记忆还在", mine)
         if can:
-            ok = await wait_for(lambda: "检测到 LivingMemory 2.9.1：当它的卫生层 —— 写入前过滤：挂上了；召回后按遗忘曲线：开" in log_text(), 240, 1.0)
-            check(ok, "J 认出 LivingMemory 2.9.1、核对过版本和签名：写入前过滤挂上了；召回后按遗忘曲线开着（测试里开的）",
+            lmv = _meta_version(LM_SRC).lstrip("v") or "?"   # 不写死版本号：照它自己的 metadata.yaml（2.9.1、2.15.0 都能跑）
+            ok = await wait_for(lambda: f"检测到 LivingMemory {lmv}：当它的卫生层 —— 写入前过滤：挂上了；召回后按遗忘曲线：开" in log_text(), 240, 1.0)
+            check(ok, f"J 认出 LivingMemory {lmv}、核对过版本和签名：写入前过滤挂上了；召回后按遗忘曲线开着（测试里开的）",
                   [ln for ln in log_text().splitlines() if "记忆卫生" in ln][-6:])
             n_ex = len(extract_calls)
             r1 = await qq.ask(P_ADMIN, qq.private(ADMIN, "明天要去医院体检"), timeout=40)
@@ -683,12 +867,14 @@ async def main():
             check("LivingMemory 插件" in t or LM_NAME in t, "LivingMemory 照常加载、工作")
         else:
             check(True, f"（LivingMemory 这一轮没测：{lm_note}）")
+        # 最后一条（统一做法五.2）：隐私守护 —— 本插件打的日志行里搜测试用过的每个号码、群号、名字、群名（AstrBot 自己打的不算）
+        ours = [ln for ln in log_text().splitlines() if "[记忆卫生]" in ln]
+        nums = (SELF, AMU, XC, ADMIN, FAKE, AZ, G1, G2)
+        names = ("阿木", "小橙", "老王", "王二", "阿珍") + tuple(GROUP_NAMES.values())
+        bad_ln = [ln for ln in ours if any(re.search(rf"(?<!\d){n}(?!\d)", ln) for n in nums) or any(x in ln for x in names)]
+        check(ours and not bad_ln, "隐私守护：本插件的日志行里没有测试用过的号码、群号、名字、群名", bad_ln[:3])
     finally:
-        proc.terminate()
-        try:
-            proc.wait(15)
-        except Exception:
-            proc.kill()
+        stop_proc()
         await runner.cleanup()
         log.close()
 

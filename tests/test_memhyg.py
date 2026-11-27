@@ -17,6 +17,7 @@ import datetime as dt
 import importlib
 import importlib.util
 import json
+import math
 import sys
 import tempfile
 from pathlib import Path
@@ -114,7 +115,7 @@ cases = [
     ("10001 说他住在杭州", "阿木 说他住在杭州"),
     ("小橙的QQ号是20002", "小橙的"),
     ("阿珍 ID: 30003 说要去考研", "阿珍说要去考研"),
-    ("老王手机号13812345678", "老王手机号"),
+    ("老王手机号" + "138" + "1234" + "5678", "老王手机号"),   # 手机号运行时拼出来：文件里不放 6 位以上的连续数字
 ]
 for raw, want in cases:
     got, n = T.scrub_qq(raw, known)
@@ -177,7 +178,7 @@ check(curve.lvl(f5g) == 3 and curve.state(f5g, NOW) == "clear", "取消钉住：
 c2 = F.Curve(half_lives={1: 1, 2: 2, 3: 3, 4: 4, 5: 5}, fuzzy=0.6, faint=0.3)
 check(c2.hl[3] == 3 and c2.fuzzy == 0.6 and c2.state(fact("x", lvl=3, lr=NOW - 3 * DAY), NOW) == "fuzzy", "半衰期、门槛可以配（配置里那五个数和两个门槛）")
 a, b = curve.days_left(fact("x", lvl=3, lr=NOW), NOW)
-check(abs(a - 14) < 1e-6 and abs(b - 14 * 2.321928) < 1e-3, "还能记清几天：3 级 14 天开始模糊、约 32.5 天想不起来", (a, b))
+check(abs(a - 14) < 1e-6 and abs(b - 14 * math.log2(5)) < 1e-3, "还能记清几天：3 级 14 天开始模糊、约 32.5 天想不起来", (a, b))
 
 # ═════════ 6 召回 ═════════
 print("\n[6 召回排序：常见词不霸榜、人名降权、模糊要更多证据]")
@@ -252,7 +253,7 @@ check(st7.taboos_of("10001", G7) == [] and [t["what"] for t in st7.taboos_of("10
 check(st7.add_taboo("10001", "阿木", "叫", "木头", G7, "12", NOW + 9) and [t["what"] for t in st7.taboos_of("10001", G7)] == ["木头"],
       "他在群里也说一遍：群里才有")
 blk = R.render([], st7.taboos_of("10001", G7), [], NOW, here=G7)
-check("阿木说过：别叫他「木头」" in blk and "私聊" not in blk, "群里注入的禁忌：只有他在这个群说的", blk)
+check("「阿木」说过：别叫他「木头」" in blk and "私聊" not in blk, "群里注入的禁忌：只有他在这个群说的（名片也用「」包）", blk)
 
 # ═════════ 8 删除 ═════════
 print("\n[8 删除：只删自己的，按短编号删]")
