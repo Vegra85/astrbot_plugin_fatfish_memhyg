@@ -2,7 +2,7 @@ name: astrbot_plugin_fatfish_memhyg
 display_name: 鱼力max · 记忆卫生
 desc: 机器人像人一样记群友的事：只记谁、什么时候、说了什么，猜测、转述、玩笑不当事实，「明天」写成日期，久了会淡、会忘，群友能自己查、自己删它记了自己什么；装了 LivingMemory 就给它当卫生层，不另记一套。装上就能用，只建议给提炼选一个便宜的模型；每天提炼有上限，失败的不扣。和鱼力max 其他插件一起装会自动分工让路。
 short_desc: 只记事实不记猜测，会淡会忘，群友能自己查自己删
-version: v0.2.0
+version: v0.2.1
 author: Vegra85
 repo: https://github.com/Vegra85/astrbot_plugin_fatfish_memhyg
 license: MIT

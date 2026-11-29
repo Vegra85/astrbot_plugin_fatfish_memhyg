@@ -421,6 +421,26 @@ def our_tracebacks(text):
     return out
 
 
+def plugin_data_strays():
+    """data/plugin_data 下既不是本插件、也不是装着的别的插件（data/plugins 下的目录名和 metadata.yaml 里的 name，比如 LivingMemory）的那些
+    → [名字]（v0.2.1，插件市场规则：本插件只写自己的 data/plugin_data/<插件名>/，不再建 fatfish_common）。跟 tests/fakebot.py 的同名函数一样"""
+    known = {PNAME}
+    try:
+        for d in (ROOT / "data" / "plugins").iterdir():
+            known.add(d.name)
+            mf = d / "metadata.yaml"
+            if mf.is_file():
+                m = re.search(r"^name:\s*['\"]?([^'\"\s]+)", mf.read_text(encoding="utf-8", errors="replace"), re.M)
+                if m:
+                    known.add(m.group(1))
+    except OSError:
+        pass
+    try:
+        return sorted(x.name for x in (ROOT / "data" / "plugin_data").iterdir() if x.name not in known)
+    except OSError:
+        return []
+
+
 def pend_json():
     p = ROOT / "data" / "plugin_data" / PNAME / "pending.json"
     try:
@@ -873,6 +893,10 @@ async def main():
         names = ("阿木", "小橙", "老王", "王二", "阿珍") + tuple(GROUP_NAMES.values())
         bad_ln = [ln for ln in ours if any(re.search(rf"(?<!\d){n}(?!\d)", ln) for n in nums) or any(x in ln for x in names)]
         check(ours and not bad_ln, "隐私守护：本插件的日志行里没有测试用过的号码、群号、名字、群名", bad_ln[:3])
+        strays = plugin_data_strays()
+        check(not strays and (ROOT / "data" / "plugin_data" / PNAME / "fishkit_mask_salt.txt").is_file(),
+              "只写自己的目录（插件市场规则）：data/plugin_data 下除了本插件和装着的别的插件（LivingMemory）的目录，没有别的"
+              "（不建 fatfish_common）；打码的盐在本插件自己的目录里", strays)
     finally:
         stop_proc()
         await runner.cleanup()

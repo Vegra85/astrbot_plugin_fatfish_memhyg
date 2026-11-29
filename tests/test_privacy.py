@@ -592,6 +592,42 @@ async def main():
                 bad.append(f"{rel}:{i}（{len(mm.group())} 位，开头 {mm.group()[:2]}）")
     check(not bad, "除了 fishkit.py、tests/test_fishkit.py 和 README「反馈」一节，插件目录里没有 6 位以上的连续数字", bad[:8])
 
+    # ═════════ 8 盐只存本插件自己的数据目录 ═════════
+    print("\n[8 打码的盐只存本插件自己的数据目录（插件市场规则）；老的 fatfish_common 那份不读、不删、不改]")
+    base = TMP / "p9" / "plugin_data"
+    old_dir = base / "fatfish_common"
+    old_dir.mkdir(parents=True)
+    old_salt = "ab" * 16
+    (old_dir / "fishkit_mask_salt.txt").write_text(old_salt, encoding="utf-8")
+    old_m = fk.Masker(old_salt)
+    own = base / "astrbot_plugin_fatfish_memhyg"
+    sp_ = Plugin(own, {"extract": {"every_rounds": 3, "daily_max": 50}})
+    salt_f = own / "fishkit_mask_salt.txt"
+    salt_now = salt_f.read_text(encoding="utf-8").strip() if salt_f.is_file() else ""
+    check(len(salt_now) >= 16 and not sp_.mem.masker.ephemeral and sp_.mem.masker.salt == salt_now.encode("utf-8"),
+          "盐写在本插件自己的数据目录（fishkit_mask_salt.txt），编号按它算", (salt_f, salt_now[:4]))
+    check(sp_.mem.masker.key("g", G1) != old_m.key("g", G1) and sp_.mem.masker.key("u", AMU) != old_m.key("u", AMU),
+          "不读老的 fatfish_common 那份：编号跟老盐算的不一样")
+    for t in ("我住在杭州", "明天要考高数", "嗯嗯"):   # 记、提炼、禁忌、存档都走一遍
+        await say(sp_, Ev(AMU, t, card="阿木"))
+    await say(sp_, Ev(AMU, "以后别叫我木头了", card="阿木"))
+    await settle(sp_)
+    sp_.save(force=True)
+    await sp_.mem.save_async()
+    check(sorted(x.name for x in base.iterdir()) == ["astrbot_plugin_fatfish_memhyg", "fatfish_common"],
+          "用过一遍以后，数据目录的上一层（plugin_data）只多了本插件自己的目录，没建别的", sorted(x.name for x in base.iterdir()))
+    check(sorted(x.name for x in old_dir.iterdir()) == ["fishkit_mask_salt.txt"]
+          and (old_dir / "fishkit_mask_salt.txt").read_text(encoding="utf-8") == old_salt,
+          "老的 fatfish_common 那份原样留着（不删、不改、不往里写）", sorted(x.name for x in old_dir.iterdir()))
+    sp2 = Plugin(own)
+    check(sp2.mem.masker.key("g", G1) == sp_.mem.masker.key("g", G1) and sp2.mem.masker.uid(AMU) == sp_.mem.masker.uid(AMU),
+          "重启后读回本插件目录里的那份：编号不变")
+    check(not (TMP / "fatfish_common").exists() and not (TMP / "fishkit_mask_salt.txt").exists(),
+          "前面几节的插件（数据目录都在同一个临时目录下）也没在上一层建 fatfish_common、没把盐写到上一层",
+          sorted(x.name for x in TMP.iterdir()))
+    check("shared_dir" not in inspect.getsource(MM.make_masker) and not hasattr(MM, "COMMON_DIR"),
+          "代码里不再给 shared_dir、没有 COMMON_DIR 常量（fishkit 1.1.2 的 from_dir 收到 shared_dir 会报错）")
+
 
 asyncio.run(main())
 ok = sum(1 for c, _ in RES if c)

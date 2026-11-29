@@ -529,23 +529,48 @@ async def main():
     wb._stopped = True
     started_b = pb_.mem._maybe_extract(P_AMU, time.time())
     check(not started_b and not lines(pb_, P_AMU), "会话在退避（不提炼）：暂记行照样定下来（被停掉的丢掉，事件引用早点放掉）", lines(pb_, P_AMU))
-    # 认不认得内部键：看装着的 AstrBot 自己的源码
+    # 认不认得内部键：看装着的 AstrBot 已经加载的那个模块的代码常量（v0.2.1 起不读它的源码文件：不读本插件目录以外的文件）
     src = TMP / "fakesrc"
     src.mkdir()
-    (src / "memhyg_fake_has.py").write_text('event.set_extra("_follow_up_captured", follow_up)\n', encoding="utf-8")
-    (src / "memhyg_fake_gone.py").write_text('event.set_extra("_steered_into", follow_up)\n', encoding="utf-8")
+    fake_mods = {   # 跟 AstrBot 一样：键写在类的协程方法里（两版都在 InternalAgentSubStage.process 里 set_extra）
+        "memhyg_fake_has": 'class Stage:\n    async def process(self, event, follow_up):\n        event.set_extra("_follow_up_captured", follow_up)\n',
+        "memhyg_fake_nested": 'def outer(event):\n    def inner(v):\n        event.set_extra("_follow_up_captured", v)\n    return inner\n',
+        "memhyg_fake_gone": 'class Stage:\n    async def process(self, event, follow_up):\n        event.set_extra("_steered_into", follow_up)\n',
+        "memhyg_fake_comment": ('# 以前用的是 _follow_up_captured\ndef f(event):\n    """不再标 _follow_up_captured 了"""\n'
+                                '    event.set_extra("_steered_into", 1)\n'),
+    }
+    for n_, body in fake_mods.items():
+        (src / f"{n_}.py").write_text(body, encoding="utf-8")
     sys.path.insert(0, str(src))
+    importlib.invalidate_caches()
+    for n_ in fake_mods:
+        importlib.import_module(n_)   # 先加载好（真 AstrBot 早就 import 过它自己的这个模块）
+    import builtins
     orig_src = MM.STEER_SRC
+    reads = []
+    orig_rw = (Path.read_text, Path.read_bytes, builtins.open)
+
+    def spy(fn):
+        def w(*a, **k):
+            reads.append(str(a[0])[-60:] if a else "?")
+            return fn(*a, **k)
+        return w
+
     try:
+        Path.read_text, Path.read_bytes, builtins.open = (spy(f) for f in orig_rw)
         res = []
-        for modname in ("memhyg_fake_has", "memhyg_fake_gone", "memhyg_no_such_module"):
+        for modname in (*fake_mods, "memhyg_no_such_module"):
             MM.STEER_SRC = modname
             pu.mem._steer_ok = None
             res.append(pu.mem.steer_key_ok())
     finally:
+        Path.read_text, Path.read_bytes, builtins.open = orig_rw
         MM.STEER_SRC = orig_src
         sys.path.remove(str(src))
-    check(res == [True, False, False], "认内部键看的是 AstrBot 自己的源码：有这个键 → 认得；改了名、找不到源码 → 认不出（走转正的退路）", res)
+    check(res == [True, True, False, False, False],
+          "认内部键看的是 AstrBot 已经加载的代码：方法里、嵌套函数里用着这个键 → 认得；改了名、只在注释 / 文档字符串里提到、"
+          "模块加载不了 → 认不出（走转正的退路）", res)
+    check(not reads, "认内部键不读任何文件（不读 AstrBot 的源码文件）", reads[:5])
 
     # ═════════ 2 4.29.4 ═════════
     print("\n[2 4.29.4（假 context 没有 agent）：同一个人在工具循环里补的那句被并进去，也记得上]")
@@ -1029,6 +1054,15 @@ async def main():
             await pl.terminate()
         except Exception as e_:  # noqa: BLE001
             print("  terminate 出错：", repr(e_))
+
+    # 只写自己的目录（v0.2.1，插件市场规则）：真的 main.py 跑完上面这些以后，每个假 plugin_data（TMP/p*）下只有本插件自己的目录
+    print("\n[只写自己的目录：plugin_data 下除了本插件的目录没有别的（不建 fatfish_common）；盐在本插件目录里]")
+    bases = sorted(x for x in TMP.glob("p*") if x.is_dir())
+    extra_ = {b.name: sorted(x.name for x in b.iterdir() if x.name != MAIN.PLUGIN_NAME) for b in bases}
+    extra_ = {k: v for k, v in extra_.items() if v}
+    no_salt = [b.name for b in bases if (b / MAIN.PLUGIN_NAME).is_dir() and not (b / MAIN.PLUGIN_NAME / "fishkit_mask_salt.txt").is_file()]
+    check(bases and not extra_ and not no_salt,
+          f"{len(bases)} 个插件实例跑完：plugin_data 下只有 {MAIN.PLUGIN_NAME}/，盐（fishkit_mask_salt.txt）在它里面", (extra_, no_salt))
 
 
 asyncio.run(main())

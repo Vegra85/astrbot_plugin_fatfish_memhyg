@@ -571,6 +571,10 @@ async def main():
             if h:
                 leak[k] = h
         check(not leak, "隐私守护：本插件的日志行、面板默认返回、/记忆 体检 的回复里没有测试号码和名字", leak)
+        strays = bot.plugin_data_strays()
+        check(not strays and (bot.data_dir() / "fishkit_mask_salt.txt").is_file(),
+              "只写自己的目录（插件市场规则）：data/plugin_data 下除了本插件和测试里装的别的插件（假 LivingMemory、Mnemosyne 空壳）的目录，"
+              "没有别的（不建 fatfish_common）；打码的盐在本插件自己的目录里", strays)
     finally:
         try:
             if qq is not None:

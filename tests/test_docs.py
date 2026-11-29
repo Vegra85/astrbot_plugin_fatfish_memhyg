@@ -14,8 +14,9 @@
     代码里说「README 写明」「照 README「存档坏了」一节」的那几处 README 真写了；「测试」一节写的单测文件数对得上
   E 号码、链接、图：README 里 6 位以上的数字只在「反馈」一节（作者定的公开反馈群号），别的文档一个都没有；外链只有作者自己的 GitHub；
     效果示意图用 https://github.com/<作者>/<仓库>/raw/main/docs/… 完整地址、docs/ 里真有这张、PNG、不超过 300KB；没有相对路径的图
-  F CHANGELOG 第一节：「## vX.Y.Z（YYYY-MM-DD）」、一句话 → 升级须知（默认行为变了的、要你动手的放最前）→ 各块、「修了」写了差距编号、
-    有「测试」；时区那条升级须知在；没有 5 位以上的数字
+  F CHANGELOG 第一节：「## vX.Y.Z（YYYY-MM-DD）」、一句话 → 升级须知 → 各块、有「测试」；没有 5 位以上的数字。
+    v0.2.0 那一节（这一轮大改的那一版；按节名找，不写死「第一节」，统一做法六.5）：升级须知（默认行为变了的、要你动手的放最前）→ 各块、
+    「修了」写了差距编号；时区那条升级须知在。v0.2.1 那一节：升级须知写了盐改存本插件目录、编号变一次、按人的计数、fatfish_common 可以自己删
   G i18n：zh-CN / en-US / ja-JP / ru-RU 四个文件、合法 JSON、嵌套写法（没有点号键）；views / pages 两套面板标题都在、一样；
     zh-CN、ja-JP、ru-RU 只写面板标题；en-US 的 metadata 三项都在、是英文；config 只有默认露出来的几项 + 两个 show_advanced（高级项先不翻），
     每项都有 description 和 hint，键都在 _conf_schema.json 里
@@ -366,19 +367,33 @@ parts = re.split(r"(?m)^## ", CHANGELOG)
 top = parts[1] if len(parts) > 1 else ""
 i_one, i_up = top.find("一句话："), top.find("**升级须知**")
 i_first = top.find("- **")
-check(0 < i_one < i_up < i_first, "第一节：一句话 → **升级须知** → 各块", (i_one, i_up, i_first))
-i_def, i_do = top.find("**默认行为变了的**"), top.find("**要你动手的**")
-blocks_at = [top.find(s) for s in ("**新手**", "**体检**", "**面板**", "**隐私**", "**花费**", "**AstrBot 4.30**", "**修了**", "**测试**")]
+check(0 < i_one < i_up < i_first and "- **测试**" in top, "第一节：一句话 → **升级须知** → 各块（有「测试」）", (i_one, i_up, i_first))
+
+
+def section(ver):
+    """CHANGELOG 里「## <ver>（日期）」那一节（按节名找，不写死第几节：以后再加小版本也照旧对得上）"""
+    return next((p for p in parts[1:] if p.startswith(f"{ver}（")), "")
+
+
+big = section("v0.2.0")   # 这一轮大改的那一版（统一做法七.2 的格式）
+check(big, "有 v0.2.0 那一节")
+i_def, i_do = big.find("**默认行为变了的**"), big.find("**要你动手的**")
+blocks_at = [big.find(s) for s in ("**新手**", "**体检**", "**面板**", "**隐私**", "**花费**", "**AstrBot 4.30**", "**修了**", "**测试**")]
 check(0 < i_def < i_do < min(blocks_at) and all(x > 0 for x in blocks_at),
-      "各块都在：默认行为变了的、要你动手的（放最前）→ 新手、体检、面板、隐私、花费、AstrBot 4.30、修了、测试", (i_def, i_do, blocks_at))
-tz_note = top[i_def:i_do] if 0 < i_def < i_do else ""
+      "v0.2.0 各块都在：默认行为变了的、要你动手的（放最前）→ 新手、体检、面板、隐私、花费、AstrBot 4.30、修了、测试", (i_def, i_do, blocks_at))
+tz_note = big[i_def:i_do] if 0 < i_def < i_do else ""
 tz_name = SCHEMA["extract"]["items"]["tz"]["description"]
 check(f"「{tz_name}」" in tz_note and "跟 AstrBot" in tz_note and "UTC+8" in tz_note,
-      "升级须知最前面写了时区：AstrBot 时区不是北京时间、又没动过老的那一项的，「明天」改按 AstrBot 的时区算（想要老样子填 UTC+8）", tz_note[:200])
-gap = set(re.findall(r"memhyg-(?:\d{2}|C\d)", top))
+      "v0.2.0 升级须知最前面写了时区：AstrBot 时区不是北京时间、又没动过老的那一项的，「明天」改按 AstrBot 的时区算（想要老样子填 UTC+8）", tz_note[:200])
+gap = set(re.findall(r"memhyg-(?:\d{2}|C\d)", big))
 check(len(gap) >= 25 and {"memhyg-01", "memhyg-05", "memhyg-18", "memhyg-20", "memhyg-C2", "memhyg-C4"} <= gap,
-      "「修了」带差距编号（memhyg-NN / memhyg-CN）", sorted(gap))
-check("没做" in top and "memhyg-21" in top and "memhyg-C7" in top, "暂缓 / 复核砍掉的写明了（memhyg-21、C5、C6 的另一半、C7…）")
+      "v0.2.0「修了」带差距编号（memhyg-NN / memhyg-CN）", sorted(gap))
+check("没做" in big and "memhyg-21" in big and "memhyg-C7" in big, "v0.2.0 暂缓 / 复核砍掉的写明了（memhyg-21、C5、C6 的另一半、C7…）")
+s021 = section("v0.2.1")
+up021 = s021[s021.find("**升级须知**"):s021.find("- **")] if "**升级须知**" in s021 else ""
+check(up021 and all(k in up021 for k in ("本插件自己的数据目录", "插件市场", "群#", "人#", "fatfish_common", "可以自己删", "加急", "认反应")),
+      "v0.2.1 升级须知：盐改存本插件自己的数据目录（插件市场规则）、「群# / 人#」编号变一次、按人的计数（加急、认反应）重新算、"
+      "fatfish_common 可以自己删", up021[:300])
 check(not re.search(r"\d{5,}", CHANGELOG), "CHANGELOG 里没有 5 位以上的数字（不贴号码）")
 
 # ═════════ G i18n ═════════

@@ -4,7 +4,7 @@
 这里只留禁忌、防冒充、用户自助（以前记的照样能看能删）。
 
 隐私（统一做法一.2）：日志、事件记录、面板接口、群里的指令回复里，QQ 号写「人#xxxx」、群号写「群#xxxx」、名字只留第一个字
-（fishkit 的 Masker：加盐 HMAC，盐九个插件共用一份）；存档（memory.json）照存原号码 —— 功能要用。
+（fishkit 的 Masker：加盐 HMAC，盐只存本插件自己的数据目录 —— 同一个群在各插件里编号不一样）；存档（memory.json）照存原号码 —— 功能要用。
 记忆正文回给本人看（/记忆 我的）时不打码：那是他自己的数据，正文里本来就没有号码（提炼时洗过）。
 权限（统一做法一.8）：只认 AstrBot 管理员和 QQ 给的群身份（原始事件的 sender.role）；名片、昵称、自称一律不算。
 时区（统一做法一.5）：extract.tz → tz_hours 改过（不是 8）→ 跟 AstrBot 的 timezone → 认不出按北京时间（clock() / tz() / tz_info()）；
@@ -88,10 +88,13 @@ store.daily["calls"] 只算真调成的（跟账本对得上）：面板、e2e �
     「其实没问题，记下」按复核不做）；全删（_purge_pending）、撤回时他的那几条一起删。"""
 
 import asyncio
-import importlib.util
+import importlib
+import inspect
 import math
 import re
+import sys
 import time
+import types
 from collections import OrderedDict
 from pathlib import Path
 
@@ -138,8 +141,8 @@ RECALL_KEEP = 600.0     # 撤回通知比消息先到（图还在下载这种）
 PARSE_GIVEUP = 2        # 提炼模型连着几次没按格式回，那几句就放弃（memhyg-09）
 FAIL_NAME = {"timeout": "超时", "api": "接口报错", "format": "格式不对", "role_err": "模型回了报错", "no_model": "没有能用的模型",
              "internal": "插件自己出错"}   # 最近一次提炼失败的类型（只写类型，不写原文：面板、体检用）
-# 4.30 把被并进正在回的那一轮的消息标 _follow_up_captured（内部键，两版都在这个文件里设）：装着的 AstrBot 源码里还有这个键，
-# 才认得出「处理完了、没被并进去」；认不出 → 没定下来的暂记行一律转正（宁可多记一句找它的话）
+# 4.30 把被并进正在回的那一轮的消息标 _follow_up_captured（内部键，两版都在这个模块里设）：装着的 AstrBot 加载的这个模块的代码里
+# 还用着这个键（看内存里的代码常量，不读源码文件），才认得出「处理完了、没被并进去」；认不出 → 没定下来的暂记行一律转正（宁可多记一句找它的话）
 STEER_SRC = "astrbot.core.pipeline.process_stage.method.agent_sub_stages.internal"
 STEER_KEY = "_follow_up_captured"
 # 统一做法一.5 里本插件用不到的几条（第 8 批体检写 skip）：本插件不拦人、不自己发起一轮、不用网页搜索
@@ -149,7 +152,6 @@ NOT_APPLICABLE = (
     ("web_search", "本插件不用网页搜索"),
 )
 CLOSED = {"status": "error", "message": "这个插件实例已经停了（停用 / 重载过）：刷新一下页面"}
-COMMON_DIR = "fatfish_common"   # plugin_data 下九个插件共用的目录：打码的盐放这里（同一个群在每个插件里编号一样）
 ADMIN_FORGET_WHY = "群管理员忘掉的"
 OUTRANKED = "（系统提示）他的身份比你高（本群群主 / AstrBot 管理员），他的记忆你动不了；要处理请找 AstrBot 管理员。"
 KIND_NAME = {"fact": "一条记忆", "taboo": "一条禁忌"}
@@ -190,13 +192,63 @@ _AT_TEXT = re.compile(r"^@.*[(（](\d{5,})[)）]$")                   # AstrBot 
 
 
 def make_masker(data_dir):
-    """打码用的 Masker：盐先放 plugin_data/fatfish_common/（九个插件共用），写不了退回本插件自己的数据目录，
-    都写不了 → 只在内存里（重启后编号会变，不影响功能）。盐文件名用 fishkit 默认的 fishkit_mask_salt.txt"""
+    """打码用的 Masker：盐只存本插件自己的数据目录（data/plugin_data/<本插件>/fishkit_mask_salt.txt，fishkit 默认的文件名；
+    插件市场规则：插件只写自己的 plugin_data 目录）。同一个群在各插件里编号不一样（只影响显示）。
+    v0.2.0 及以前放在 plugin_data/fatfish_common/ 的那份：不读、不删、不迁移（在本插件目录外面）。
+    写不了 → 只在内存里（重启后编号会变，不影响功能）"""
     try:
-        dd = Path(data_dir)
-        return fk.Masker.from_dir(dd, shared_dir=dd.parent / COMMON_DIR)
+        return fk.Masker.from_dir(Path(data_dir))
     except Exception:  # noqa: BLE001
         return fk.Masker()
+
+
+def _code_has_str(code, s, depth=0):
+    """一个代码对象（连同里面嵌套的函数、lambda、推导式）的常量里有没有字符串 s"""
+    if depth > 12:
+        return False
+    for c in getattr(code, "co_consts", ()) or ():
+        if isinstance(c, str):
+            if c == s:
+                return True
+        elif isinstance(c, (tuple, frozenset)):
+            if s in c:
+                return True
+        elif isinstance(c, types.CodeType) and _code_has_str(c, s, depth + 1):
+            return True
+    return False
+
+
+def module_uses_str(mod, s):
+    """这个模块里定义的函数、类的方法（连同嵌套的）用到了字符串常量 s 没有；模块级的同名常量也算。
+    只看已经加载进内存的代码对象（不读源码文件：v0.2.1 起不读本插件目录以外的文件）"""
+    name = getattr(mod, "__name__", None)
+
+    def fns(obj):
+        for x in (getattr(obj, "__func__", None), getattr(obj, "fget", None), getattr(obj, "fset", None), obj):
+            if x is None:
+                continue
+            try:
+                x = inspect.unwrap(x)
+            except Exception:  # noqa: BLE001
+                pass
+            if getattr(x, "__code__", None) is not None:
+                yield x
+
+    for v in list(vars(mod).values()):
+        if isinstance(v, str):
+            if v == s:
+                return True
+            continue
+        try:
+            if getattr(v, "__module__", None) != name:
+                continue
+            objs = list(vars(v).values()) if inspect.isclass(v) else [v]
+            for o in objs:
+                if any(_code_has_str(f.__code__, s) for f in fns(o)):
+                    return True
+        except Exception:  # noqa: BLE001  怪对象：跳过这一个
+            continue
+    return False
 
 
 def _say(level, msg):
@@ -703,16 +755,15 @@ class MemoryMod:
         return self._steer
 
     def steer_key_ok(self):
-        """装着的 AstrBot 把被并进正在回的那一轮的消息标 _follow_up_captured 没有（内部键，看它自己的源码；只看一次）。
+        """装着的 AstrBot 把被并进正在回的那一轮的消息标 _follow_up_captured 没有（内部键；只看一次）。
+        看的是它已经加载进内存的那个模块的代码常量（module_uses_str），不读它的源码文件（v0.2.1 起：不读本插件目录以外的文件）。
         认得 → 处理完了、没被并进去、也没走到叫模型那一步的暂记行丢掉（跟 4.29.4 一样：没叫模型的不记）；
-        认不出（找不到源码、键改了名）→ 一律转正：宁可多记一句找它的话"""
+        认不出（模块加载不了、键改了名）→ 一律转正：宁可多记一句找它的话"""
         if self._steer_ok is None:
             ok = False
             try:
-                spec = importlib.util.find_spec(STEER_SRC)
-                origin = str(getattr(spec, "origin", "") or "") if spec is not None else ""
-                if origin.endswith(".py"):
-                    ok = STEER_KEY in Path(origin).read_text(encoding="utf-8", errors="ignore")
+                mod = sys.modules.get(STEER_SRC) or importlib.import_module(STEER_SRC)
+                ok = module_uses_str(mod, STEER_KEY)
             except Exception:  # noqa: BLE001
                 ok = False
             self._steer_ok = ok

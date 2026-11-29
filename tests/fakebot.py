@@ -511,6 +511,7 @@ class Bot:
         self.astrbot = find_astrbot()
         self.proc = None
         self.logf = None
+        self.extra_plugins = set()   # add_plugin_dir 放过的别的插件（后来删了目录的也算：它们的 plugin_data 还在）
         self.started_at = 0   # 这一次启动之前日志有多长（只看这一次启动以后的日志：撞端口重来过的那次的行不算）
         self.env = dict(os.environ, ASTRBOT_ROOT=str(self.root), DASHBOARD_PORT=str(self.dash_port), PYTHONUNBUFFERED="1")
         self.token = jwt.encode({"username": "astrbot", "exp": int(time.time()) + 4 * 3600}, SECRET, algorithm="HS256")
@@ -564,6 +565,7 @@ class Bot:
 
     def add_plugin_dir(self, name, files):
         """临时目录里放一个假插件（files：{相对路径: 内容}）"""
+        self.extra_plugins.add(name)
         d = self.root / "data" / "plugins" / name
         for rel, body in files.items():
             f = d / rel
@@ -659,6 +661,11 @@ class Bot:
     def data_dir(self):
         return self.root / "data" / "plugin_data" / self.pname
 
+    def plugin_data_strays(self):
+        """data/plugin_data 下既不是本插件、也不是这次测试装过的别的插件的那些 → [名字]
+        （v0.2.1，插件市场规则：本插件只写自己的 data/plugin_data/<插件名>/，不再建 fatfish_common 之类的共用目录）"""
+        return plugin_data_strays(self.root, self.pname, self.extra_plugins)
+
     def mem_json(self):
         p = self.data_dir() / "memory.json"
         try:
@@ -744,6 +751,27 @@ def leaks(text, nums=(), names=()):
     hit = [n for n in nums if re.search(rf"(?<!\d){n}(?!\d)", s)]
     hit += [n for n in names if n and n in s]
     return hit
+
+
+def plugin_data_strays(root, pname, extra=()):
+    """临时 AstrBot（root）的 data/plugin_data 下，既不是本插件（pname）、也不是装着的 / 测试里装过的别的插件（extra、data/plugins 下的目录名
+    和它们 metadata.yaml 里的 name）的那些 → [名字]。AstrBot 自己不往 plugin_data 里建东西（两版的源码里只有 StarTools.get_data_dir 建）"""
+    root = Path(root)
+    known = {pname, *extra}
+    try:
+        for d in (root / "data" / "plugins").iterdir():
+            known.add(d.name)
+            mf = d / "metadata.yaml"
+            if mf.is_file():
+                m = re.search(r"^name:\s*['\"]?([^'\"\s]+)", mf.read_text(encoding="utf-8", errors="replace"), re.M)
+                if m:
+                    known.add(m.group(1))
+    except OSError:
+        pass
+    try:
+        return sorted(x.name for x in (root / "data" / "plugin_data").iterdir() if x.name not in known)
+    except OSError:
+        return []
 
 
 def strip_keys(x, keys=("id",)):

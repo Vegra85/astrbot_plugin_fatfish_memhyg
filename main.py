@@ -55,7 +55,7 @@ from .modules.memory_mod import CLOSED, MemoryMod, make_masker
 from .modules.web_mod import WebError, WebMod
 
 PLUGIN_NAME = "astrbot_plugin_fatfish_memhyg"
-VERSION = "0.2.0"  # 不带 v（日志、体检、面板显示时前面加 v）；跟 metadata.yaml 的 version、CHANGELOG 第一节一样（契约检查、tests/test_docs.py 对）
+VERSION = "0.2.1"  # 不带 v（日志、体检、面板显示时前面加 v）；跟 metadata.yaml 的 version、CHANGELOG 第一节一样（契约检查、tests/test_docs.py 对）
 TAG = "[记忆卫生]"
 
 
@@ -83,7 +83,7 @@ class FatfishMemHyg(Star):
         self._loops = []
         self._kicks = set()    # LivingMemory 刚装上、处理器还没好：隔几秒再看的那几个任务（terminate 一起取消）
         self.web_ok = False    # 面板接口（astrbot.api.web）注册上了没有：体检用
-        # 打码（人#xxxx / 群#xxxx）：盐放 plugin_data/fatfish_common/，九个插件共用一份
+        # 打码（人#xxxx / 群#xxxx）：盐只存本插件自己的数据目录（插件市场规则：只写 plugin_data/<本插件>/）
         self.masker = make_masker(self.data_dir)
         self.mem = MemoryMod(self)
         self.lm = LMMod(self)
