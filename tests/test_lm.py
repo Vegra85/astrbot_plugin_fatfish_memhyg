@@ -9,7 +9,7 @@ python tests/test_lm.py [插件目录 默认上一层]
   3.1.0 不挂，日志仍写「写入前过滤：没挂（版本 3.1.0 不在测过的范围」
 2 写入前：它的总结里带用户档案的更新（profile_updates）→ 洗过才交回去，统计进今天的 lm.profile_dropped、日志写一句
 3 召回后的运行时自检：新格式照常按遗忘曲线处理；只有档案的块不算改版；有「记忆 #」行却一条都认不出 →
-  状态变成「它的注入格式变了，没在做」、面板不再显示「开」、日志只记一次；它换了版本才重新试
+  状态变成「它带给模型的那段格式变了，没在做」、面板不再显示「开」、日志只记一次；它换了版本才重新试
 4 on_plugin_loaded / on_plugin_unloaded：两个钩子注册上了；LivingMemory 装上就立刻挂、卸下就立刻卸（卸下通知来的时候它还标着启用，
   之后 30 秒的轮询也不挂回去）；重新装上（新实例）照常挂；处理器还没初始化好 → 隔几秒再看（wait_ready）；已经停用的旧实例什么都不做
 5 LivingMemory 私聊记忆（假 engine）：签名对得上、版本测过、作用域 legacy / session 才显示；私聊里列前 10 条，号码打码，编号带 L；
@@ -411,7 +411,7 @@ async def main():
           "今天的统计 lm.profile_dropped 记一笔、日志写「用户档案的更新拦下 1 条」", (lmday, LOG.text()[-200:]))
 
     # ═════════ 3 召回后的运行时自检 ═════════
-    print("\n[3 召回后：新格式照常；只有档案不算改版；条目头认不出 → 「它的注入格式变了，没在做」]")
+    print("\n[3 召回后：新格式照常；只有档案不算改版；条目头认不出 → 「它带给模型的那段格式变了，没在做」]")
     cfg_r = {"livingmemory": {"recall_fade": True}}
     pr = make(Ctx(lm_star("2.15.0")), cfg_r)
     pr.lm.check()
@@ -439,10 +439,10 @@ async def main():
     pr.lm.check()
     t3 = LOG.text()
     snap = pr.lm.snapshot()
-    check(not pr.lm.state["recall"] and pr.lm.state["recall_why"] == LMM.FMT_CHANGED == "它的注入格式变了，没在做"
+    check(not pr.lm.state["recall"] and pr.lm.state["recall_why"] == LMM.FMT_CHANGED == "它带给模型的那段格式变了，没在做"
           and not snap["recall"] and snap["recall_why"] == LMM.FMT_CHANGED and r3.extra_user_content_parts[0].text == odd,
-          "有「记忆 #」行却一条都认不出：状态变成「它的注入格式变了，没在做」（面板不再显示「开」），那段原样不动", snap)
-    check(t3.count("它的注入格式变了，没在做") == 1, "日志只记一次（又来了几轮、30 秒的轮询又看了两次）", t3)
+          "有「记忆 #」行却一条都认不出：状态变成「它带给模型的那段格式变了，没在做」（面板不再显示「开」），那段原样不动", snap)
+    check(t3.count("它带给模型的那段格式变了，没在做") == 1, "日志只记一次（又来了几轮、30 秒的轮询又看了两次）", t3)
     pr.lm.md.version = "2.15.1"
     pr.lm.check()
     check(pr.lm.state["recall"] and pr.lm._fmt_bad is None, "它换了版本：重新试（格式核对过了就照常开）", pr.lm.state)

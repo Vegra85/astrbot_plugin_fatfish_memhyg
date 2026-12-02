@@ -13,7 +13,7 @@ LivingMemory 不在这张表里：装了它时本插件当它的卫生层（core
 纯数据 + 纯函数：不 import fishkit（tests 会把 core/ 当顶层包单独加载）。"""
 
 # 让路时我们停掉的那几样（guard_only 档）；KEEP 是照常做的
-PARTS = {"extract": "提炼", "recall": "想起事实"}
+PARTS = {"extract": "整理记忆", "recall": "想起事实"}
 KEEP = "禁忌、防冒充和用户自助（/记忆 我的、删、全删）"
 MODES = ("remind", "guard_only")
 MODE_NAME = {"remind": "只提醒", "guard_only": "只留禁忌、防冒充和用户自助"}
@@ -25,35 +25,35 @@ _MODE_ALIAS = {"只提醒": "remind", "提醒": "remind", "只留禁忌、防冒
 # parts：guard_only 档时我们让出的部分；why：为什么要让；off：不想要两套时去它那边关哪一项（它的配置键 / 做法）
 TABLE = (
     {"key": "mnemosyne", "name": "Mnemosyne 长期记忆", "parts": ("extract", "recall"),
-     "why": "它也会总结聊天写进长期记忆、每轮把记忆注入请求：两套一起注入、一起花钱",
-     "off": "它没有总开关：不想要两套就在 AstrBot 插件管理里停用它"},
+     "why": "它也会总结聊天写进长期记忆、每轮把记忆带给模型：两套一起带给模型、一起花钱",
+     "off": "它没有总开关：不想要两套就关掉它（左侧「插件」页它卡片右上的开关）"},
     {"key": "memory_companion", "name": "我会牢牢记住你（记忆伴侣）", "parts": ("extract", "recall"),
-     "why": "它也记聊天、提炼事实、每轮注入记忆：两套一起注入、一起花钱",
+     "why": "它也记聊天、整理事实、每轮把记忆带给模型：两套一起带给模型、一起花钱",
      "off": "它的 memory_capture.enabled（启用记忆捕获）和 memory_injection.enabled（启用记忆注入）"},
     {"key": "angel_memory", "name": "天使之魂", "parts": ("extract", "recall"),
-     "why": "它也会反思聊天写记忆、回答前检索注入：两套一起注入、一起花钱",
-     "off": "它没有总开关：不想要两套就在 AstrBot 插件管理里停用它"},
+     "why": "它也会反思聊天写记忆、回答前查出来带给模型：两套一起带给模型、一起花钱",
+     "off": "它没有总开关：不想要两套就关掉它（左侧「插件」页它卡片右上的开关）"},
     {"key": "iris_chat_memory", "name": "Iris 聊天陪伴记忆", "parts": ("extract", "recall"),
-     "why": "它有自己的记忆库和画像、每轮自动注入：两套一起注入、一起花钱",
-     "off": "它的 l2_memory.enable（L2 记忆库）和 profile.enable_auto_injection（画像自动注入）"},
+     "why": "它有自己的记忆库和画像、每轮自动带给模型：两套一起带给模型、一起花钱",
+     "off": "它的 l2_memory.enable（L2 记忆库）和 profile.enable_auto_injection（画像自动带给模型）"},
     {"key": "hindsight_memory", "name": "Hindsight Memory", "parts": ("extract", "recall"),
-     "why": "它也自动保存新记忆、私聊群聊里都用：两套一起注入、一起花钱",
+     "why": "它也自动保存新记忆、私聊群聊里都用：两套一起带给模型、一起花钱",
      "off": "它的 enabled（启用长期记忆）"},
     {"key": "memory_diary", "name": "记忆日记", "parts": ("extract", "recall"),
-     "why": "它把聊天写成日记、新会话自动读进来：两套一起注入、一起花钱",
+     "why": "它把聊天写成日记、新会话自动读进来：两套一起带给模型、一起花钱",
      "off": "它的 enable_auto_inject（新会话自动读取日记）"},
     {"key": "local_reminiscence", "name": "本地回忆", "parts": ("extract", "recall"),
-     "why": "它按天总结聊天、按概率自动回忆注入：两套一起注入、一起花钱",
+     "why": "它按天总结聊天、按概率自动回忆、带给模型：两套一起带给模型、一起花钱",
      "off": "它的 auto_recall_probability（自动触发记忆检索概率）填 0"},
     {"key": "self_evolution", "name": "自我进化", "parts": ("extract", "recall"),
-     "why": "它有自己的长期记忆和用户画像、回复时召回注入：两套一起注入、一起花钱",
+     "why": "它有自己的长期记忆和用户画像、回复时查出来带给模型：两套一起带给模型、一起花钱",
      "off": "它的 memory_summary.memory_enabled（启用长期记忆）和 profile.enable_profile_injection（注入画像摘要）"},
     {"key": "private_companion", "name": "我会永远陪着你（陪伴小屋）", "parts": ("extract", "recall"),
-     "why": "它有自己的陪伴记忆和上下文注入：两套一起注入、一起花钱",
-     "off": "它的记忆在它自己的面板（陪伴小屋）里管：在那里关，或者停用它"},
+     "why": "它有自己的陪伴记忆，也会带给模型：两套一起带给模型、一起花钱",
+     "off": "它的记忆在它自己的面板（陪伴小屋）里管：在那里关，或者关掉它卡片右上的开关"},
     {"key": "self_learning", "name": "self-learning", "parts": ("extract", "recall"),
      "why": "它自己也记长期记忆；装着 LivingMemory 时它把记忆交给 LivingMemory，它的 /remember 直接写进 LivingMemory 的库，不经过本插件的写入前过滤",
-     "off": "它的 Integration_Settings.delegate_memory_to_livingmemory（记忆委托给 LivingMemory）、不用它的 /remember，或者停用它"},
+     "off": "它的 Integration_Settings.delegate_memory_to_livingmemory（记忆委托给 LivingMemory）、不用它的 /remember，或者关掉它卡片右上的开关"},
 )
 
 

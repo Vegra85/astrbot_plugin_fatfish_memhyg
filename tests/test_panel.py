@@ -13,14 +13,21 @@ python tests/test_panel.py [插件目录 默认上一层]
 5 拦下的样本：提炼报告里收样本（推断 / 转述 / 玩笑 / 像指令 / 没出处 / 只有机器人说过 / 别家机器人；全删了的、撤回了的、空的不收）；
   存打码后的句子（≤60 字），7 天自动清、最多 50 条；只读（没有写回的操作）；全删、撤回时他的那几条一起删（备份里也删）；
   最近一次注入的那段是打码后的
-6 花费：spend 有今天、7 天、30 天，模型、次数 / 上限、token、按价格折算的钱、失败数、熔断状态、最近一次失败的类型、「到上限以后」；
+6 花费：spend 有今天、7 天、30 天，模型、次数 / 上限、token、按价格折算的钱、失败数、连续失败先停、最近一次失败的类型、「到上限以后」；
+  面板外壳要的 brief / money / notes 和每行的 today_text / paused / tokens_text / d7_text / after_cap（十.2）；
   没填价格只算 token；LivingMemory 模式写「默认不额外调模型」；只有数字，没有原话
-7 体检：doctor 接口和 op=recheck（重新检查、不用缓存）；顶栏体检条带前几个问题的标题；「哪里不对」表
+7 体检：doctor 接口（headline + peers，十.2）和 op=recheck（重新检查、不用缓存）；state 里顺带四级汇总 + 一句话
 8 删禁忌（不可逆）：先回预览和 60 秒的确认码，带确认码再来才删；确认码不对 / 过期 / 用过了都不删
-9 顶上的提示条：LivingMemory 装了没挂上 / 格式变了 → 红条，别的长期记忆插件 → 提示，存档读不了 → 红条，对话模型 → 黄条
-10 页面：不引外网资源；不用浏览器存储；内联脚本过 node --check（装了 node 才查）；等桥最多 5 秒；10～20 秒轮询、不在前台暂停、
-   正在编辑时不刷；七个标签页；顶栏、体检条、页脚；页面里用到的元素都在；只调这五个接口、只用白名单里的 op
+9 state 里的提示条（面板 v0.3.0 起不画，体检明细里有同样的事）：LivingMemory 装了没挂上 / 格式变了 → error，别的长期记忆插件 → 提示，
+  存档读不了 → error，对话模型 → 提示（十.1）
+10 页面（v0.3.0 起用共用的面板外壳 fishkit_panel.js，统一做法十.2）：index.html 只引同目录的 fishkit_panel.js、调 FishPanel.mount；
+   不引外网资源；不用浏览器存储；内联脚本过 node --check（装了 node 才查）；没有「体检 / 花费 / 哪里不对」页签，「记忆 / 禁忌 / 拦下的」照旧；
+   「最有用的那一块」= 搜某个人记了什么；只调这几个接口、只用白名单里的 op；改字只拿原文填
 11 回退检查：把几条关键做法改坏，上面对应的检查会失败
+12 统一做法十一（v0.3.0）：面板改配置（op=set_conf：只认白名单、按 schema 校验、save_config 不重载、审计打码、被配置弹窗盖回去时提示、conf_ack）；
+   「这一阵」先别记（op=hold / unhold：所有群 / 单个群 / 私聊，真的不记、不整理，/记忆 我的 说一句，撤销恢复，新实例读同一个数据目录还在，
+   到点自己恢复；出错的都回一句人话）；「这段别记」（op=drop_pending：先预览 + 60 秒确认码，扔了 pending.json 也写掉）；改字取原文（op=raw）；
+   体检每一条有 ref 的都带「去改」（go），全新安装最该做的两条标「新手先做」，群里的体检多列 2 条提示、最后一行写面板在哪
 号码都是编的 5 位以内的数，名字都是编的。"""
 
 import asyncio
@@ -458,7 +465,9 @@ async def main():
     check(before == after and S_.version == ver0, "参数不对的那几次：存档里什么都没改")
     r_op = await call(pw, "action", body={"op": "delete_all"})
     check("不认识的操作" in r_op.get("message", "") and all(op in r_op["message"] for op in WM.OPS), "不认识的 op：说清楚能用哪几个", r_op)
-    check(set(WM.OPS) == {"pin", "unpin", "forget", "restore", "del_taboo", "edit", "reveal", "recheck"}, "op 白名单正好是那八个", WM.OPS)
+    check(set(WM.OPS) == {"pin", "unpin", "forget", "restore", "del_taboo", "edit", "reveal", "recheck",
+                          "set_conf", "conf_ack", "hold", "unhold", "drop_pending", "raw"},
+          "op 白名单正好是那十四个（v0.3.0 加了改配置、「这一阵」、「这段别记」、改字取原文）", WM.OPS)
     r_rs = await call(pw, "action", body={"op": "restore", "id": fid0})
     check(shape_ok(r_rs), "action 的出错回复（已经是这个状态了）也只有 status / message", r_rs)
     # 停了的旧实例
@@ -780,56 +789,71 @@ async def main():
     sp = (await call(pc, "spend"))["data"]
     r0 = sp["rows"][0]
     n = r0["n"]
-    check(sp["cols"] == ["用途", "用哪个模型", "今天次数 / 上限", "今天 token（输入 / 命中缓存 / 输出）", "估算花费", "7 天", "30 天", "失败 / 熔断"],
-          "表头照统一做法四.5", sp["cols"])
-    check(r0["use"] == "提炼" and r0["model"] == "cheap" and n["calls"] == 3 and n["cap"] == 20 and r0["today"].startswith("3 / 20")
+    check(sp["cols"] == ["用途", "用哪个模型", "今天次数 / 上限", "今天 token（输入 / 命中缓存 / 输出）", "估算花费", "7 天", "30 天", "失败 / 连续失败先停"],
+          "表头照统一做法四.5（老字段留着；「熔断」换成大白话）", sp["cols"])
+    check(r0["use"] == "整理记忆" and r0["model"] == "cheap" and n["calls"] == 3 and n["cap"] == 20 and r0["today"].startswith("3 / 20")
           and n["tokens"]["in"] == 3600 and n["tokens"]["out"] == 900 and n["week"]["calls"] == 4 and n["month"]["calls"] == 5,
           "每个用途一行：模型、今天 次数 / 上限、token、7 天、30 天", (r0["today"], n))
     check(sp["priced"] and sp["head"].startswith("今天额外花了约 $") and "不含正常回话" in sp["head"] and r0["usd"].startswith("$")
           and abs(n["cost_usd"] - round((3600 * 0.15 + 900 * 0.6) / 1e6, 4)) < 1e-9 and r0["usd"] == "$0.0011",
           "按价格折算的钱（默认价格，0.15 / 0.003 / 0.6 美元每百万 token），表上面一句「今天额外花了约 $x」", (sp["head"], r0["usd"], n["cost_usd"]))
-    check("失败 1 次" in r0["fail"] and "没熔断" in r0["fail"] and "最近一次失败：超时" in r0["fail"] and r0["after"] == WM.AFTER_CAP
-          and r0["after"] == "到上限以后：提炼不做了，想起、禁忌、防冒充照常；攒着的话留到明天",
-          "失败数、熔断状态、最近一次失败的类型（只写类型）；「到上限以后」那一句", r0["fail"])
+    check("失败 1 次" in r0["fail"] and "没停" in r0["fail"] and "最近一次失败：超时" in r0["fail"] and r0["after"] == WM.AFTER_CAP
+          and r0["after"] == "到上限以后：今天不再整理记忆，想起、禁忌、防冒充照常；攒着的聊天留到明天",
+          "失败数、停没停、最近一次失败的类型（只写类型）；「到上限以后」那一句", r0["fail"])
+    check(sp["brief"] == {"calls": 3, "cap": 20, "money": fk.money_cny(n["cost_usd"]), "off": False} and sp["money"] == "约 " + fk.money_cny(n["cost_usd"])
+          and sp["money"].startswith("约 ¥") and r0["today_text"] == "3 / 20" and r0["paused"] == "" and r0["tokens_text"].startswith("约 ")
+          and r0["d7_text"] == "4 次" and r0["after_cap"] == WM.AFTER_CAP and sp["note"] == "" and len(sp["notes"]) == 2
+          and "不在配置页显示" in sp["notes"][1],
+          "面板外壳要的（十.2）：brief（状态块第二行「额外调模型 3 / 20 次（约 ¥x）」）、合计「约 ¥x」、每行今天次数 / 上限、token、近 7 天、到上限以后；"
+          "表下面两行小字（失败怎么算、价格不在配置页显示了）", (sp["brief"], sp["money"], r0["today_text"], r0["tokens_text"], r0["d7_text"], sp["notes"]))
     check(sp["days"] and sp["days"][0]["calls"] == 3 and len(sp["days"]) == 3 and all(re.fullmatch(r"\d\d-\d\d", x["day"]) for x in sp["days"]),
           "最近 30 天：每天一条汇总（只列调过的日子）", sp["days"])
-    check(all(w["where"].startswith("本插件配置 → 提炼 →") for w in sp["where"]) and any("先打开「显示高级项」" in w["where"] for w in sp["where"]),
-          "去哪改：写本插件配置的位置（高级项写明先打开）", sp["where"])
+    check(all(w["where"].startswith("插件卡片上的齿轮 →「整理记忆」→") for w in sp["where"]) and any("先打开这一组的「显示高级项」" in w["where"] for w in sp["where"])
+          and not any("价格" in w["what"] for w in sp["where"])
+          and r0.get("where", "").startswith("插件卡片上的齿轮 →「整理记忆」→「用哪个模型整理记忆（选个便宜的）」") and "体检明细" in r0["where"],
+          "去哪改（fishkit 1.3.0 的位置表）：写本插件配置的位置（高级项写明先打开；价格不在配置页显示了，不再指过去）；"
+          "外壳在细账每一路下面画的 where（十一.5）", (sp["where"], r0.get("where")))
     blob = json.dumps(sp, ensure_ascii=False)
     check(not leaks(sp) and "杭州" not in blob and "小气" not in blob, "花费页只有数字：没有号码、名字、原话")
     st_c = pc.mem._xstate()
     st_c.update(streak=5, open_until=now + 300)
     pc.mem._note_model({"id": "bigmodel", "chat_model": True, "how": "对话模型"}, now)
     sp2 = (await call(pc, "spend"))["data"]["rows"][0]
-    check("熔断中" in sp2["fail"] and sp2["chat_model"] is True and sp2["model"] == "bigmodel", "熔断中、在用对话模型：表里写出来", sp2["fail"])
+    check("连续失败先停一会儿" in sp2["fail"] and sp2["paused"] and sp2["chat_model"] is True and sp2["model"] == "bigmodel",
+          "连续失败先停着、在用对话模型：表里写出来（面板外壳在次数后面写「连续失败，暂停到 hh:mm」）", (sp2["fail"], sp2["paused"]))
     al = (await call(pc, "state"))["data"]["alerts"]
-    check(any(a["level"] == "warn" and "对话模型" in a["text"] for a in al) and any("连续失败" in a["text"] for a in al),
-          "顶上黄条：在用对话模型、连续失败熔断了", al)
+    check(any(a["level"] == "tip" and "对话模型" in a["text"] for a in al) and any(a["level"] == "warn" and "连续失败" in a["text"] for a in al),
+          "提示条：在用对话模型只是提示（十.1）；连续失败先停着是建议", al)
     pz = make({"extract": {"provider_id": "cheap", "daily_max": 20, "price_miss": 0, "price_hit": 0, "price_out": 0}})
     spz = (await call(pz, "spend"))["data"]
-    check(not spz["priced"] and "没填价格" in spz["head"] and spz["rows"][0]["usd"] == "—（没填价格）", "没填价格：只显示 token", spz["head"])
+    check(not spz["priced"] and "没填价格" in spz["head"] and spz["rows"][0]["usd"] == "—（没填价格）" and spz["money"] == "" and spz["brief"]["money"] == "",
+          "没填价格：只显示 token（不写「约 ¥x」）", spz["head"])
     plm = make()
     plm.lm.layer_active = lambda: True
     sp_lm = (await call(plm, "spend"))["data"]
-    check(sp_lm["mode"] == "lm" and sp_lm["head"].startswith("默认不额外调模型") and "LivingMemory" in sp_lm["head"] and sp_lm["rows"][0]["free"],
-          "LivingMemory 模式：写「默认不额外调模型」", sp_lm["head"])
+    check(sp_lm["mode"] == "lm" and sp_lm["head"].startswith("默认不额外调模型") and "LivingMemory" in sp_lm["head"] and sp_lm["rows"][0]["free"]
+          and sp_lm["note"].startswith("装着 LivingMemory：整理记忆交给它"),
+          "LivingMemory 模式：写「默认不额外调模型」，表上面那句说清整理记忆交给它了", (sp_lm["head"], sp_lm["note"]))
     p0 = make({"extract": {"provider_id": "cheap", "daily_max": 0}})
     check((await call(p0, "spend"))["data"]["head"].startswith("默认不额外调模型"), "每天 0 次：也写「默认不额外调模型」")
 
     # ═════════ 7 体检 ═════════
-    print("\n[7 体检：doctor 接口、op=recheck（重新检查）、顶栏体检条、「哪里不对」]")
+    print("\n[7 体检：doctor 接口（headline + peers）、op=recheck（重新检查）、state 里顺带的汇总]")
     pk = make({"extract": {"provider_id": "", "daily_max": 20}})
     dg = await call(pk, "doctor")
     dd_ = dg["data"]
-    check(dg["status"] == "ok" and {"summary", "items", "faq", "line", "astrbot", "version"} <= set(dd_) and dd_["faq"] and dd_["faq"][0]["id"] == "no_effect",
-          "doctor：三.2 的结构 + 「哪里不对」表", sorted(dd_))
+    check(dg["status"] == "ok" and {"summary", "items", "headline", "peers", "astrbot", "version"} <= set(dd_) and "faq" not in dd_
+          and len(dd_["peers"]["known"]) == 11,
+          "doctor：三.2 的结构 + headline + peers（认得 11 个同类插件）；不再带整张「哪里不对」表", sorted(dd_))
     c0 = pk.checkup._cache
     rr = await call(pk, "action", body={"op": "recheck"})
     check(shape_ok(rr) and rr["status"] == "ok" and rr["data"]["report"]["items"] and rr["data"].get("facts") is not None and pk.checkup._cache is not c0,
           "op=recheck：重新查（不用缓存），回体检结果和总览", sorted(rr.get("data") or {}))
     doc = (await call(pk, "state"))["data"]["doctor"]
-    check(doc["warn"] >= 1 and doc["top"] and doc["top"][0]["status"] in ("error", "warn") and any("对话模型" in x["title"] for x in doc["top"]),
-          "顶栏体检条：有几项错误 / 警告，带前几个问题的标题", doc)
+    mi = next((x for x in dd_["items"] if x["id"] == "model.extract"), {})
+    check(set(doc) == {"error", "warn", "info", "ok", "skip", "at", "headline"} and doc["info"] >= 1 and doc["headline"]
+          and mi.get("status") == "info" and "对话模型" in mi.get("title", ""),
+          "state 顺带四级汇总 + 一句话；整理记忆留空用对话模型是「提示」（十.1，不亮状态条）", (doc, mi.get("status")))
     check(not leaks(dd_) and not leaks(rr["data"]), "体检的返回里也没有号码、名字")
 
     # ═════════ 8 删禁忌要确认 ═════════
@@ -868,7 +892,7 @@ async def main():
     check(r_none.get("status") == "error" and "没找到" in r_none["message"], "没有这条禁忌：报错", r_none)
 
     # ═════════ 9 顶上的提示条 ═════════
-    print("\n[9 顶上的提示条：LivingMemory 装了没挂上 / 格式变了 → 红条；别的记忆插件 → 提示；存档读不了 → 红条]")
+    print("\n[9 state 里的提示条：LivingMemory 装了没挂上 / 格式变了 → error；别的记忆插件 → 提示；存档读不了 → error]")
     pa = make()
     base_lm = {"installed": True, "found": True, "mode": "auto", "version": "2.15.0", "tier": "tested", "write_on": True, "write": True,
                "recall_on": False, "recall": False, "others": [], "yielding": False}
@@ -879,7 +903,7 @@ async def main():
     a_ok = alerts()
     a_hook = alerts({"write": False, "write_why": "版本 3.1.0 不在测过的范围"})
     a_ready = alerts({"write": False, "write_why": "它还没初始化好"})
-    a_fmt = alerts({"recall_on": True, "recall": False, "recall_why": "它的注入格式变了，没在做"})
+    a_fmt = alerts({"recall_on": True, "recall": False, "recall_why": "它带给模型的那段格式变了，没在做"})
     a_new = alerts({"tier": "untested", "version": "2.16.0"})
     a_oth = alerts({"installed": False, "others": [{"key": "mnemosyne", "name": "Mnemosyne", "off": "它的配置里关掉自动记忆"}]}, mode="standalone")
     a_yld = alerts({"installed": False, "yielding": True, "others": [{"key": "mnemosyne", "name": "Mnemosyne", "off": "x"}]}, mode="yield")
@@ -891,24 +915,37 @@ async def main():
     check(a_fmt and a_fmt[0]["level"] == "error" and "格式变了" in a_fmt[0]["text"], "它的注入格式变了：红条", a_fmt)
     check(a_new and a_new[0]["level"] == "tip" and "没测过" in a_new[0]["text"], "能挂、没测过的版本：提示", a_new)
     check(a_oth and a_oth[0]["level"] == "warn" and "Mnemosyne" in a_oth[0]["text"] and "两套" in a_oth[0]["text"], "检测到别的长期记忆插件：提示两套一起注入", a_oth)
-    check(a_yld and a_yld[0]["level"] == "tip" and "让路" in a_yld[0]["text"], "让路模式：写明在让路", a_yld)
+    check(a_yld and a_yld[0]["level"] == "tip" and "停用了重叠的那块" in a_yld[0]["text"] and "让路" not in a_yld[0]["text"],
+          "停用了跟别的长期记忆插件重叠的那块：写明（不用「让路」这个词）", a_yld)
+    check(a_oth and "还要调别的" in a_oth[0]["text"] and "显示全部分组" not in a_oth[0]["text"], "指到配置的「还要调别的」（不再说「显示全部分组」）", a_oth)
     check(a_ro and a_ro[0]["level"] == "error" and "只读" in a_ro[0]["text"], "存档读不了：红条", a_ro)
     sa = (await call(pa, "state"))["data"]
     check(sa["name"] == "鱼力max · 记忆卫生" and sa["version"] == MAIN.VERSION and sa["astrbot"] == "4.29.4" and sa["enabled"] is True
           and sa["mode"] == "standalone" and sa["footer"] == "号码和群名默认打码；面板只给 AstrBot 管理员看" and sa["poll_sec"] == 15
           and sa["links"]["issues"].endswith("/issues"), "state 带顶栏要的：名字、版本、AstrBot 版本、总开关、在什么模式；页脚那句", {k: sa[k] for k in ("version", "astrbot", "mode")})
-    check(set(sa["cards"]) >= {"calls", "cap", "tokens", "blocked", "dropped"} and sa["list_status"] == MM.LIST_STATUS, "今天的卡片：提炼 n / 上限、token、拦下了几条、扔掉了几句")
+    check(set(sa["cards"]) >= {"calls", "cap", "tokens", "blocked", "dropped"} and sa["list_status"] == MM.LIST_STATUS,
+          "今天的数：整理 n / 上限、token、拦下了几条、扔掉了几句（面板状态块第二行读 counts.active、cards.blocked）")
 
     # ═════════ 10 页面 ═════════
-    print("\n[10 页面：不引外网资源、不用浏览器存储、脚本语法、等桥 5 秒、轮询、七个标签页、页面元素都在]")
+    print("\n[10 页面：共用的面板外壳 fishkit_panel.js + 本插件的几块（统一做法十.2）；不引外网、不用浏览器存储]")
     html = (d / "views" / "panel" / "index.html").read_text(encoding="utf-8")
+    shell_p = d / "views" / "panel" / "fishkit_panel.js"
+    shell = shell_p.read_text(encoding="utf-8") if shell_p.is_file() else ""
+    both = html + shell
     scripts = [b for a, b in re.findall(r"<script\b([^>]*)>(.*?)</script>", html, re.S | re.I) if "src=" not in a.lower()]
     js = "\n".join(scripts)
-    ext = re.search(r"<(?:script|link|img|iframe|source|video|audio)\b[^>]*\b(?:src|href)\s*=\s*[\"']?(?:https?:)?//", html, re.I)
-    css_ext = re.search(r"@import|url\(\s*[\"']?(?:https?:)?//", html, re.I)
-    check(ext is None and css_ext is None and "<link" not in html.lower() and re.search(r"<script[^>]*\bsrc=", html, re.I) is None,
-          "不引外网的脚本、样式、字体、图片（链接到 README、反馈的 <a> 不算）", ext.group(0) if ext else css_ext)
-    check(not re.search(r"localStorage|sessionStorage|indexedDB|document\.cookie", html), "不用浏览器存储（sandbox iframe 里一碰就抛 SecurityError）")
+    ext = re.search(r"<(?:script|link|img|iframe|source|video|audio)\b[^>]*\b(?:src|href)\s*=\s*[\"']?(?:https?:)?//", both, re.I)
+    css_ext = re.search(r"@import|url\(\s*[\"']?(?:https?:)?//|<link\b", both, re.I)
+    check(ext is None and css_ext is None, "不引外网的脚本、样式、字体、图片（离线用不了，还会把管理员的 IP 发出去）", ext.group(0) if ext else css_ext)
+    srcs = re.findall(r"<script\b[^>]*\bsrc\s*=\s*[\"']([^\"']+)[\"']", html, re.I)
+    check(srcs == ["fishkit_panel.js"] and shell and len(scripts) == 1, "index.html 只引同目录的 fishkit_panel.js（相对路径），本插件的部分是一段内联脚本", srcs)
+    master = d.parent / "_fishkit" / "panel_shell.js"
+    if master.is_file():
+        check(master.read_bytes() == shell_p.read_bytes(), "fishkit_panel.js 跟 _fishkit/panel_shell.js 逐字节一样（插件里不改它）")
+    else:
+        print("  [没测] 旁边没有 _fishkit 主副本（单独的插件仓库里正常）")
+    check(not re.search(r"localStorage|sessionStorage|indexedDB|document\.cookie", both), "不用浏览器存储（sandbox iframe 里一碰就抛 SecurityError）")
+    check(not re.search(r"\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|navigator\.sendBeacon", both), "不自己发网络请求（只走 AstrBot 的桥）")
     node = shutil.which("node")
     if node:
         bad_js = []
@@ -921,31 +958,264 @@ async def main():
         check(not bad_js, "内联脚本过 node --check", bad_js)
     else:
         print("  [没测] 这台机器没装 node：内联脚本的语法检查跳过（契约检查 contract_check.py 装了 node 才查；开发时用 deno 查过）")
-    check(len(scripts) == 1 and "AstrBotPluginView" in js and re.search(r"BRIDGE_MS\s*=\s*5000", js) and "这个页面要在 AstrBot 的插件页面里打开" in js,
-          "要等到 AstrBotPluginView 才开始（最多等 5 秒，等不到说清楚）")
-    pm_ = re.search(r"POLL_MS\s*=\s*(\d+)", js)
-    tick_ = re.search(r"function tick\(\) \{(.*?)\n  \}", js, re.S)
-    busy_ = re.search(r"function busy\(\) \{(.*?)\n  \}", js, re.S)
-    check(pm_ and 10000 <= int(pm_.group(1)) <= 20000 and "setInterval(tick, POLL_MS)" in js and tick_ and busy_
-          and re.search(r'if \(document\.visibilityState === "hidden" \|\| busy\(\)\) return;', tick_.group(1))
-          and "S.edit" in busy_.group(1) and "S.confirm" in busy_.group(1) and "visibilitychange" in js,
-          "10～20 秒轮询（tick）；页面不在前台时暂停；正在改字 / 等确认删除时不刷", pm_.group(1) if pm_ else None)
-    tabs = re.findall(r'data-tab="(\w+)"[^>]*>([^<]+)<', html)
-    check([t for _, t in tabs] == ["总览", "记忆", "禁忌", "拦下的", "体检", "花费", "哪里不对"] and all(f'id="tab-{k}"' in html for k, _ in tabs),
-          "七个标签页：总览、记忆、禁忌、拦下的、体检、花费、哪里不对", tabs)
-    check(all(s_ in html for s_ in ("显示完整号码", "截图前记得关", "秒前更新", 'id="docbar"', "号码和群名默认打码；面板只给 AstrBot 管理员看",
-                                    "/issues", "#readme", 'html[data-theme="dark"]', "overflow-x:auto", 'name="viewport"', "FULL_MS = 5 * 60 * 1000")),
-          "顶栏（显示完整号码、x 秒前更新）、黄条、体检条、页脚、暗色主题、窄屏横向滚动、5 分钟自动关")
-    body = html.replace(js, "")
-    ids_ = set(re.findall(r'\bid="([^"]+)"', body)) | set(re.findall(r'id="([^"]+)"', js))
-    refs = set(re.findall(r'\$\("([^"]+)"\)', js))
-    tab_ids = {f"tab-{k}" for k, _ in tabs}
-    check(not (refs - ids_) and tab_ids <= ids_, "脚本里用到的元素页面上都有", sorted(refs - ids_))
-    eps = set(re.findall(r'api(?:Get|Post)\("(\w+)"', js))
-    ops_js = set(re.findall(r'op:\s*"(\w+)"', js)) | set(re.findall(r'btn\("(\w+)"', js))
-    check(eps == {"state", "doctor", "spend", "list", "action"} and ops_js <= set(WM.OPS) and "edit" in ops_js and "recheck" in ops_js,
-          "页面只调这五个接口、只用白名单里的 op", (eps, ops_js))
-    check("raw_" in js and "S.full" in js and re.search(r"setTimeout\(\(\) => setFull\(false\), FULL_MS\)", js), "原号只在开了「显示完整号码」时显示；到点自动关")
+    check("AstrBotPluginView" in shell and all(f'apiGet("{e}"' in shell for e in ("state", "doctor", "spend")) and 'apiPost("action"' in shell
+          and 'apiGet("list"' in js and 'apiPost("action"' in js,
+          "外壳走两个版本都有的桥 AstrBotPluginView（state / doctor / spend / action）；本插件自己只多调 list（搜记忆）和改字的 action")
+    check("FishPanel.mount(" in js and 'name: "记忆卫生"' in js and 'repo: "github.com/Vegra85/astrbot_plugin_fatfish_memhyg"' in js
+          and re.search(r"poll:\s*15\b", js) and "isState" in js,
+          "index.html 调 FishPanel.mount：中文名、仓库地址、15 秒轮询、action 回的是新 state")
+    tabs = re.findall(r'\{ key: "(\w+)", title: "([^"]+)", render: ', js)
+    check(tabs == [("mem", "记忆"), ("taboo", "禁忌"), ("blocked", "拦下的")] and not re.search(r">体检<|>花费<|哪里不对|data-tab=", html),
+          "页签：总览（外壳画）+ 记忆、禁忌、拦下的；没有「体检 / 花费 / 哪里不对」页签（十.2）", tabs)
+    check('main: { title: "搜某个人记了什么"' in js and 'key: "mode"' in js and 'key: "pending"' in js and "debug:" in js
+          and "还没记下什么" in js,
+          "「最有用的那一块」= 搜某个人记了什么（空的时候一句话）；现在怎么在用、攒着还没整理的是折叠块；排查用放最近一次带给模型的那段和最近发生的")
+    check("号码和群名默认打码；面板只给 AstrBot 管理员看" in shell and "正在显示完整号码和群名，截图前记得关" in shell and "显示完整号码" in shell
+          and "秒前更新" in shell and "常见问题：README「常见问题」" in shell and 'html[data-theme=\\"dark\\"]' in shell
+          and "visibilityState" in shell and re.search(r"FULL_SEC\s*=\s*5\s*\*\s*60", shell) and re.search(r"i\s*<\s*50", shell),
+          "外壳：页脚那几句、黄条那句、顶栏「显示完整号码」和「x 秒前更新」、暗色主题、不在前台暂停、5 分钟自动关、等桥最多 5 秒")
+    ops_js = set(re.findall(r'op:\s*"(\w+)"', js))
+    check({"pin", "unpin", "forget", "restore", "del_taboo", "edit"} <= ops_js and ops_js <= set(WM.OPS),
+          "页面用到的 op 都在后端的白名单里（钉住、取消钉住、忘掉、找回、删禁忌、改字）", sorted(ops_js))
+    check('P.btn("删掉", { op: "del_taboo", sid: x.sid }' in js and "confirm:" not in js,
+          "删禁忌只带 sid：确认码由外壳问一句再带上（后端回 confirm.code，外壳认 code / what / expires_in）")
+    check("raw_" in js and "P.full" in js and '{ op: "raw", id: row.id }' in js and "startEdit(P, el, row.id, row.raw_text, true)" in js
+          and "row.text" not in js,
+          "原号只在开了「显示完整号码」时显示；改字只拿原文填（开着完整号码用手上的原文，没开就只取这一条的原文：op=raw），不拿打码的字去填")
+    check(not re.search(r"\d{6,}", both), "页面里没有 6 位以上的连续数字")
+
+    # ═════════ 12 统一做法十一：面板改配置、「这一阵」、「这段别记」、改字取原文、体检的「去改」═════════
+    print("\n[12 统一做法十一：面板改配置（白名单、save_config 不重载）、「这一阵」先别记（生效、撤销、重启还在、到点恢复）、「这段别记」、"
+          "改字取原文、体检每一条带「去改」]")
+
+    class SaveConf(dict):
+        """假的 AstrBotConfig：save_config 记次数（面板改配置走它；两版都不重载插件）"""
+
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self.saves = 0
+
+        def save_config(self, replace_config=None):
+            self.saves += 1
+
+    conf = SaveConf({"extract": {"provider_id": "cheap", "daily_max": 20}, "main": {"enabled": True}})
+    pn = make(conf)
+    st0 = (await call(pn, "state"))["data"]
+    check(st0["holds"] == {"rows": [], "n": 0} and st0["conf_overridden"] == [] and st0["hold_cfg"]["hours"] == [1, 2, 4, 8, 24, "morning"]
+          and st0["where"]["panel"] == "WebUI 左侧「扩展功能」→「记忆卫生面板」" and st0["where"]["enabled"].startswith("插件卡片上的齿轮 →「在哪儿用」"),
+          "state 带「这一阵」要的（现在没有临时设置、时长档）、被盖回去的配置（没有）、面板上写的几处「去哪改」（fishkit 的位置表）",
+          {k: st0.get(k) for k in ("holds", "conf_overridden", "hold_cfg", "where")})
+    n0 = len(pn.mem.store.data["events"])
+    LOG.lines.clear()
+    out = await call(pn, "action", body={"op": "set_conf", "key": "extract.daily_max", "value": 50})
+    dd = out.get("data") or {}
+    check(shape_ok(out) and out["status"] == "ok" and conf["extract"]["daily_max"] == 50 and pn.config is conf and conf.saves == 1
+          and dd["msg"].startswith("改好了：「每天最多整理几次（花费上限）」20 → 50，马上生效（不用重载插件）。")
+          and dd["undo"] == {"op": "set_conf", "key": "extract.daily_max", "value": 20} and pn.mem.left_today()[1] == 50,
+          "改每天上限：改的是插件手上那同一个配置对象、save_config 一次、马上生效（不重载）；回执逐字对、带撤销", dd.get("msg"))
+    ev = [e["text"] for e in pn.mem.store.data["events"][n0:]]
+    check(ev and ev[-1] == "面板里改了配置「每天最多整理几次（花费上限）」：20 → 50（save_config，不用重载插件）"
+          and any(ev[-1] in m for _, m in LOG.lines),
+          "审计：事件记录 + 日志各一行（改了什么、原来是什么）", (ev, LOG.text()[-300:]))
+    errs = [(await call(pn, "action", body=b)).get("message") for b in (
+        {"op": "set_conf", "key": "main.groups", "value": [G1]}, {"op": "set_conf", "key": "recall.max_inject", "value": 3},
+        {"op": "set_conf", "key": "extract.daily_max", "value": 10 ** 6}, {"op": "set_conf", "key": "extract.provider_id", "value": "nope"},
+        {"op": "set_conf", "key": "main.enabled", "value": "off"}, {"op": "set_conf", "key": "livingmemory.mode", "value": "ignore"},
+        {"op": "set_conf", "key": "extract.price_miss", "value": 1.0})]
+    check(errs[:2] == ["这一项不能在面板里改：去插件配置里改（插件卡片上的齿轮）"] * 2 and errs[2] == "要在 0～1万 之间"
+          and errs[3] == "找不到模型「nope」：刷新一下页面再选" and errs[4] == "要选开或关" and "两套记忆一起记" in str(errs[5])
+          and errs[6] == errs[0] and conf.saves == 1 and conf["extract"]["daily_max"] == 50,
+          "白名单外的（号码名单、别的项、价格）不改；越界、找不到的模型、类型不对的不改；「检测到 LivingMemory 怎么办」只许改回「当它的卫生层」；"
+          "都不写盘", errs)
+    out = await call(pn, "action", body=dd["undo"])
+    check(out["status"] == "ok" and conf["extract"]["daily_max"] == 20 and conf.saves == 2, "撤销（提示条里那个）：改回原来的值", out.get("data", {}).get("msg"))
+    await call(pn, "action", body={"op": "set_conf", "key": "extract.daily_max", "value": 30})
+    conf["extract"]["daily_max"] = 20   # 配置弹窗先开着、后点了保存：整份旧值盖回去
+    st1 = (await call(pn, "state"))["data"]
+    check([x["key"] for x in st1["conf_overridden"]] == ["extract.daily_max"] and st1["conf_overridden"][0]["want"] == 30,
+          "被配置弹窗盖回去：state.conf_overridden 列出来（面板顶上挂一条「再改一次」「知道了」）", st1["conf_overridden"])
+    out = await call(pn, "action", body={"op": "conf_ack", "key": "extract.daily_max"})
+    check(out["status"] == "ok" and out["data"]["conf_overridden"] == [] and out["data"]["msg"] == "好，这一项不再提示。", "「知道了」以后不再提示")
+    out = await call(pn, "action", body={"op": "set_conf", "key": "main.enabled", "value": False})
+    doc = (await call(pn, "doctor", {"refresh": "1"}))["data"]
+    en = next((x for x in doc["items"] if x["id"] == "core.enabled"), {})
+    check(out["status"] == "ok" and not pn.mem.on() and en.get("status") == "warn" and (en.get("go") or {}).get("kind") == "conf"
+          and en["go"]["key"] == "main.enabled" and en["go"]["value"] is False and en["go"]["type"] == "bool"
+          and en["go"]["hash"] == "/extension?open_config=astrbot_plugin_fatfish_memhyg",
+          "改开关：体检指着的「开启」能在面板关；体检那一条带 kind=conf 的控件（面板就地打开），也给配置页的直达地址", en.get("go"))
+    out = await call(pn, "action", body={"op": "hold", "kind": "norec", "scope": "*", "hours": 1})
+    check(out["status"] == "error" and out["message"].startswith("「开启 鱼力max · 记忆卫生」关着：本来就不记"),
+          "「开启」关着时「这一阵」不让设（本来就不记），说清在哪打开", out)
+    orig_web = pn.checkup.web
+    pn.checkup.web = lambda force=False: {"name": "鱼力max · 记忆卫生", "items": [
+        {"id": "peer.lm", "status": "warn", "title": "装着 LivingMemory 2.9.1，设成了「不管它」：两套一起记", "ref": "plugin:livingmemory.mode"}]}
+    try:
+        g_lm = ((await call(pn, "doctor"))["data"]["items"][0]).get("go") or {}
+    finally:
+        pn.checkup.web = orig_web
+    check(g_lm.get("kind") == "conf" and g_lm.get("options") == ["auto"] and g_lm.get("labels") == ["当它的卫生层"],
+          "「检测到 LivingMemory 怎么办」的就地改：下拉里只放「当它的卫生层」（改成「不管它」会多花钱，去配置页改）", g_lm)
+    await call(pn, "action", body={"op": "set_conf", "key": "main.enabled", "value": True})
+
+    print("  —— 体检的「去改」、群里的体检（十一.2）")
+    pf = make({"extract": {"provider_id": "", "daily_max": 20}}, Ctx(admins=("astrbot",)))
+    dz = (await call(pf, "doctor"))["data"]
+    lv = {x["id"]: x for x in dz["items"]}
+    firsts = sorted(x["id"] for x in dz["items"] if x.get("first"))
+    nogo = [x["id"] for x in dz["items"] if x.get("ref") and not x.get("go")]
+    me = lv.get("model.extract") or {}
+    check(dz["summary"]["error"] == 0 and dz["summary"]["warn"] == 0 and firsts == ["astrbot.admins", "model.extract"] and not nogo
+          and (me.get("go") or {}).get("kind") == "conf" and me["go"]["special"] == "select_provider" and "models" in dz
+          and (lv["astrbot.admins"].get("go") or {}).get("kind") == "link" and lv["astrbot.admins"]["go"]["hash"] == "/config",
+          "全新安装（没另选模型、管理员 ID 是出厂的 astrbot）：没有要处理、建议；「新手先做」正好两条（选便宜的模型、填管理员 QQ）；"
+          "每一条有 ref 的都带「去改」：选模型就地画下拉（带 models），AstrBot 的给直达地址 + 点法", (firsts, nogo, me.get("go")))
+    links = [x for x in dz["items"] if (x.get("go") or {}).get("kind") == "link"]
+    check(links and all(x["go"]["hash"].startswith("/") or not x["go"]["hash"] for x in links) and not leaks(dz),
+          f"{len(links)} 条是复制直达地址 + 点法（地址是 WebUI 的 # 后面那截）；体检结果里没有号码、名字", [x["go"] for x in links][:2])
+    chat = pf.checkup.cmd(Ev(WANG, "/记忆 体检", admin=True))
+    check("（新手先做）" in chat and chat.count("（新手先做）") == 2 and "【提示】1." in chat and "选一个便宜" in chat
+          and chat.endswith("面板：WebUI 左侧「扩展功能」→「记忆卫生面板」（最上面点开「体检明细」）")
+          and "只读，没改任何设置；要改的请 AstrBot 管理员在 WebUI 里改。" in chat,
+          "「/记忆 体检」：要处理、建议照列，再加最要紧的 2 条提示（新手先做的在前），最后一行写面板在哪", chat)
+
+    print("  —— 「这一阵」：先别记 N 小时（所有群 / 单个群 / 私聊）")
+    ph = make()
+    base_h = StarTools.base
+    await say(ph, Ev(AMU, "我家在杭州", gid=G1, mid="h1"))
+    n_g1 = len(ph.mem.pending[P_G1]["lines"])
+    out = await call(ph, "action", body={"op": "hold", "kind": "norec", "scope": "*", "hours": 2})
+    dd = out.get("data") or {}
+    rows = (dd.get("holds") or {}).get("rows") or []
+    check(out["status"] == "ok" and dd["msg"].startswith("好了：所有群先别记，到 ") and "（2 小时）自己恢复。" in dd["msg"]
+          and "这阵子那里的聊天不记、不整理" in dd["msg"] and dd["undo"] == {"op": "unhold", "id": "norec|*"}
+          and len(rows) == 1 and rows[0]["where"] == "所有群" and rows[0]["what"] == "先别记" and 7100 < rows[0]["left"] <= 7200,
+          "所有群先别记 2 小时：回执写到几点、带撤销；「现在临时生效的」列出来（所有群 · 先别记 · 到几点 · 还剩多久）", (dd.get("msg"), rows))
+    await say(ph, Ev(AMU, "记住我对花生过敏", gid=G1, mid="h2"))
+    await say(ph, Ev(AMU, "私聊这句照记", mid="h3"))
+    check(len(ph.mem.pending[P_G1]["lines"]) == n_g1 and any(x["text"] == "私聊这句照记" for x in ph.mem.pending[P_AMU]["lines"])
+          and not ph.mem._maybe_extract(P_G1, time.time(), idle=True) and ph.mem.held(P_G1) and not ph.mem.held(P_AMU),
+          "真的生效：群里这阵子说的不记（明说「记住」的也不记）、不整理；「所有群」不管私聊", ph.mem.pending[P_G1]["lines"])
+    mine = await ph.mem.cmd_mine_async(Ev(AMU, "/记忆 我的", gid=G1))
+    prog = ph.mem.progress_text(P_G1, AMU)
+    check("设了「先别记」" in mine and "自己恢复" in mine and prog.startswith("所有群设了「先别记」") and "之前攒的 1 轮到点以后接着整理" in prog,
+          "/记忆 我的：说一句这里先别记到几点（不然以为记了）；进度那句也写着", (mine[:200], prog))
+    st2 = (await call(ph, "state"))["data"]
+    check(st2["holds"]["n"] == 1 and any(r.get("held") for r in st2["pending_rows"]) and not leaks(st2),
+          "state：holds 一条、「还没整理的聊天」那一行标着先别记；state 里没有号码、名字", st2["holds"])
+    ph.mem.holds.exp.put("norec|p", {"kind": "norec", "gk": "p", "show": "私聊", "what": "先别记", "at": time.time() - 7200, "by": "面板"},
+                         until=time.time() - 60)   # 一条早就到点了的（存档里还留着）：新实例读出来不算
+    ph.mem.holds._save()
+    ph.save(force=True)
+    StarTools.base = base_h
+    ph2 = MAIN.FatfishMemHyg(Ctx(), {"extract": {"provider_id": "cheap", "daily_max": 20}})
+    LIVE.append(ph2)
+    check(ph2.mem.held(P_G1) is not None and ph2.mem.holds.view()["n"] == 1 and ph2.mem.held(P_AMU) is None,
+          "重启（新的插件实例读同一个数据目录）：还在（存在 memory.json 的 holds 一节，绝对时间）；早就到点了的那条没了", ph2.mem.holds.view())
+    await ph2.terminate()
+    n0 = len(ph.mem.store.data["events"])
+    out = await call(ph, "action", body={"op": "unhold", "id": "norec|*"})
+    new = [e["text"] for e in ph.mem.store.data["events"][n0:]]
+    check(out["status"] == "ok" and out["data"]["msg"].startswith("撤销了：所有群先别记（原来到 ") and ph.mem.held(P_G1) is None
+          and out["data"]["holds"]["n"] == 0 and any(e.startswith("面板「这一阵」撤销了：所有群先别记") for e in new),
+          "撤销：恢复、回执、事件记录（只有「所有群」，没有号码）", (out["data"].get("msg"), new))
+    await say(ph, Ev(AMU, "撤销以后这句照记", gid=G1, mid="h4"))
+    check(any(x["text"] == "撤销以后这句照记" for x in ph.mem.pending[P_G1]["lines"]), "撤销以后：群里说的又照常记")
+    seen = (await call(ph, "state"))["data"]["seen"]
+    g1 = next((x for x in seen if x["show"] == ph.mem.masker.gid(G1)), None)
+    check(g1 and re.fullmatch(r"g:[a-z]{12}", g1["ref"]) and not leaks(seen), "选群下拉（见过的群）：只有 ref 和打码的编号", seen)
+    out = await call(ph, "action", body={"op": "hold", "kind": "norec", "scope": g1["ref"], "until": "morning"})
+    rows = out["data"]["holds"]["rows"]
+    check(out["status"] == "ok" and rows[0]["where"] == ph.mem.masker.gid(G1) and ph.mem.held(P_G1) and not ph.mem.held(P_G2)
+          and not ph.mem.held(P_AMU) and "明早" not in json.dumps(rows, ensure_ascii=False) and not leaks(out["data"]),
+          "单个群先别记到明早 8 点：只管这个群（别的群、私聊照记）；列表里是打码的编号", rows)
+    await call(ph, "action", body={"op": "unhold", "id": rows[0]["id"]})
+    out = await call(ph, "action", body={"op": "hold", "kind": "norec", "scope": "p", "hours": 1})
+    check(out["status"] == "ok" and ph.mem.held(P_AMU) and not ph.mem.held(P_G1), "私聊先别记 1 小时：只管私聊", out["data"]["holds"]["rows"])
+    await call(ph, "action", body={"op": "unhold", "id": "norec|p"})
+    bad = [(await call(ph, "action", body=b)).get("message") for b in (
+        {"op": "hold", "kind": "zz", "scope": "*", "hours": 1}, {"op": "hold", "kind": "norec", "scope": "g:zzzzzzzzzzzz", "hours": 1},
+        {"op": "hold", "kind": "norec", "scope": "*", "hours": "两小时"}, {"op": "hold", "kind": "norec", "scope": "*"},
+        {"op": "unhold", "id": "x"}, {"op": "hold", "kind": "norec", "scope": 3, "hours": 1})]
+    check(bad == ["不认识的操作", "页面过期了（选的那个群认不出了）：刷新一下再点", "时长看不懂：写小时数（比如 2）", "要选多久",
+                  "参数不对：id 要是「这一阵」列表里那一条给的", "参数不对：scope 要是「所有群」「私聊」或者选群下拉里给的那个"]
+          and ph.mem.holds.view()["n"] == 0,
+          "看不懂的 kind / 群 / 时长 / id：回一句人话、什么都没设", bad)
+    gone = (await call(ph, "action", body={"op": "unhold", "id": "norec|*"}))
+    check(gone["status"] == "ok" and gone["data"]["msg"] == "那一条已经没了（到点了，或者撤过了）。", "撤一条已经没了的：照实说", gone)
+    n0 = len(ph.mem.store.data["events"])
+    ph.mem.holds.add("norec", "*", hours=1, now=time.time() - 7200)
+    check(ph.mem.held(P_G1) is None and any("到点了" in e["text"] for e in ph.mem.store.data["events"][n0:]),
+          "到点懒失效：读的时候清掉、记一笔「到点了，恢复照常记」（重启以后照算）", ph.mem.store.data["events"][n0:])
+    orig_sa = ph.mem.standalone
+    ph.mem.standalone = lambda: False
+    try:
+        out = await call(ph, "action", body={"op": "hold", "kind": "norec", "scope": "*", "hours": 1})
+    finally:
+        ph.mem.standalone = orig_sa
+    check(out["status"] == "error" and "管不到" in out["message"], "装着 LivingMemory / 停用了重叠的那块时：本来就不记，不设（按钮也是灰的）", out)
+
+    print("  —— 回复里的「去哪改」：点名是哪一项、写全名和位置（排查表 memhyg 2、3、5、8、20）")
+    po = make({"main": {"group": False}, "extract": {"provider_id": "cheap", "daily_max": 20}}, Ctx(admins=("astrbot",)))
+    off_g = po.mem.progress_text(P_G1, AMU)
+    po.config["main"] = {"group": True, "groups": [G2]}
+    off_l = po.mem.progress_text(P_G1, AMU)
+    po.config["main"] = {"private": False}
+    off_p = po.mem.progress_text(P_AMU, AMU)
+    po.config["main"] = {"enabled": False}
+    off_e = po.mem.progress_text(P_AMU, AMU)
+    deny_p = po.mem.cmd_view(Ev(AMU, "/记忆 看", card="阿木"), XC)
+    check(off_g.startswith("本插件在这里没开，不会记（「群里用」关着：插件卡片上的齿轮 →「在哪儿用」→「群里用」）")
+          and "不在「只在这些群里用」里：插件卡片上的齿轮 →「在哪儿用」→「只在这些群里用」" in off_l
+          and "「私聊里用」关着：插件卡片上的齿轮 →「在哪儿用」→「私聊里用」" in off_p
+          and "「开启 鱼力max · 记忆卫生」关着：插件卡片上的齿轮 →「在哪儿用」→「开启 鱼力max · 记忆卫生」（先打开这一组的「显示高级项」）" in off_e
+          and "配置文件 → 访问控制 → 管理员 →「管理员 ID」" in deny_p and "/sid" in deny_p,
+          "「本插件在这里没开」点名是哪一项（开启 / 群里用 / 只在这些群里用 / 私聊里用）、写全名和去哪改；"
+          "私聊里 /记忆 看 被拒、管理员 ID 里又没有 QQ 号：告诉他去哪填", (off_g, off_l, off_p, off_e, deny_p))
+    po.config["main"] = {}
+    po.config["extract"] = {"provider_id": "cheap", "daily_max": 0}
+    nx = po.mem.progress_text(P_AMU, AMU)
+    check(nx.startswith("整理记忆关着（「每天最多整理几次（花费上限）」填了 0）"), "整理记忆关着：写全名", nx)
+
+    print("  —— 「这段别记」（不可逆：先预览 + 确认码）、改字取原文")
+    pd = make()
+    await say(pd, Ev(AMU, "今天好累啊", gid=G1, mid="d1"))
+    await say(pd, Ev(XC, "我也是", gid=G1, card="小橙", mid="d2"))
+    prow = next(r for r in (await call(pd, "state"))["data"]["pending_rows"] if r["where"] == pd.mem.masker.gid(G1))
+    r1 = await call(pd, "action", body={"op": "drop_pending", "ref": prow["ref"]})
+    cf = ((r1.get("data") or {}).get("confirm")) or {}
+    check(re.fullmatch(r"s:[a-z]{12}", prow["ref"]) and re.fullmatch(r"[a-z]{6}", cf.get("code", "")) and cf.get("expires_in") == 60
+          and cf.get("what", "").startswith(f"会扔掉 {pd.mem.masker.gid(G1)} 还没整理的 2 句") and "找不回" in cf["what"]
+          and P_G1 in pd.mem.pending and not leaks(r1),
+          "第一次：只回「会扔掉哪一段、几句」和 60 秒的确认码，还没扔；按钮只带 ref（没有群号）", cf)
+    rbad = await call(pd, "action", body={"op": "drop_pending", "ref": prow["ref"], "confirm": "zzzzzz"})
+    check(rbad["status"] == "error" and "确认码" in rbad["message"] and P_G1 in pd.mem.pending, "确认码不对：不扔", rbad)
+    n0 = len(pd.mem.store.data["events"])
+    rgo = await call(pd, "action", body={"op": "drop_pending", "ref": prow["ref"], "confirm": cf.get("code")})
+    disk = (Path(pd.data_dir) / "pending.json").read_text(encoding="utf-8")
+    check(rgo["status"] == "ok" and P_G1 not in pd.mem.pending and rgo["data"]["msg"].startswith(f"扔掉了 {pd.mem.masker.gid(G1)} 还没整理的 2 句")
+          and "今天好累啊" not in disk and [e["text"] for e in pd.mem.store.data["events"][n0:]] == [f"面板里扔掉了 {pd.mem.masker.gid(G1)} 还没整理的 2 句（这段别记）"],
+          "带对的确认码：扔了（pending.json 马上写掉）、回执、事件打码", (rgo.get("data", {}).get("msg"), disk[:200]))
+    again = await call(pd, "action", body={"op": "drop_pending", "ref": prow["ref"], "confirm": cf.get("code")})
+    await say(pd, Ev(AMU, "又说一句", gid=G1, mid="d3"))
+    ref2 = next(r for r in (await call(pd, "state"))["data"]["pending_rows"] if r["where"] == pd.mem.masker.gid(G1))["ref"]
+    pd.mem.busy.add(P_G1)
+    try:
+        rbusy = await call(pd, "action", body={"op": "drop_pending", "ref": ref2})
+    finally:
+        pd.mem.busy.discard(P_G1)
+    rfmt = await call(pd, "action", body={"op": "drop_pending", "ref": "70011"})
+    check(again["status"] == "error" and "已经没了" in again["message"] and rbusy["status"] == "error" and "正在整理" in rbusy["message"]
+          and ref2 == prow["ref"] and rfmt["status"] == "error" and "参数不对" in rfmt["message"],
+          "扔过的再点 / 正在整理的 / ref 不对：回一句人话、不扔（ref 是按会话算的，重启也认得）", (again, rbusy, rfmt))
+    f_ = pd.mem.store.add(fact("阿木 住在杭州"))
+    LOG.lines.clear()
+    rr = await call(pd, "action", body={"op": "raw", "id": f_["id"]})
+    pd.mem.store.forget(f_["id"], time.time())
+    rr2 = await call(pd, "action", body={"op": "raw", "id": f_["id"]})
+    rr3 = await call(pd, "action", body={"op": "raw", "id": "f;x"})
+    check(rr["status"] == "ok" and rr["data"]["text"] == "阿木 住在杭州" and any(f"面板取了一条记忆的原文来改字（#{f_['sid']}）" in m for _, m in LOG.lines)
+          and "阿木" not in LOG.text() and rr2["status"] == "error" and "找回" in rr2["message"] and "参数不对" in rr3["message"],
+          "改字取原文（op=raw）：只给在用的那一条、不用开整页的「显示完整号码」；日志只记编号、不写原文", (rr, rr2, rr3))
 
     # ═════════ 11 回退检查 ═════════
     print("\n[11 回退检查：把关键做法改坏，上面对应的检查会失败]")

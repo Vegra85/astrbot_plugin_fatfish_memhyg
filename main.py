@@ -27,13 +27,16 @@
   有插件装上 / 卸下      on_plugin_loaded / on_plugin_unloaded（4.29.4、4.30 都有；拿不到就只靠 30 秒一次的轮询）：
                          是 LivingMemory → 立刻挂 / 立刻卸（它后台慢慢初始化：处理器还没好就隔 2 秒再看，最多一分钟）；
                          是让路表里的长期记忆插件 → 重新算要不要让路。停了的旧实例什么都不做
-  平台加载完             on_platform_loaded（两版都有）：过几秒体检一次（开机 initialize 之后也跑一次），只把错误 / 警告写进日志
+  平台加载完             on_platform_loaded（两版都有）：过几秒体检一次（开机 initialize 之后也跑一次），只把要处理 / 建议写进日志
   钩子开头都问 fk.hook_allows：4.29.4 上 WebUI「会话管理」按会话关了本插件只挡消息 handler，钩子照样跑；4.30 AstrBot 自己挡。
 体检（第 8 批）：/记忆 体检（AstrBot 管理员哪里都能用；本群群主、群管理员在本群能用）、面板 doctor 接口、开机日志用同一份结构
 （modules/checkup_mod.py 收集事实、core/checkup.py 判）；只读：不调模型、不改任何设置。
-面板（第 9 批，统一做法四）：五个接口 state / doctor / spend / list（GET）、action（POST），数据和规矩在 modules/web_mod.py；
-这里只注册路由、读请求参数、挡停了的旧实例（一律回「停了」）、兜异常；都只回 {status, data} 或 {status: error, message}。
-terminate 时把本实例的接口从 registered_web_apis 里拿掉。页面 views/panel/index.html（不在 metadata 里声明，两个版本自动发现）。
+面板（第 9 批，统一做法四；v0.3.0 起照十.2 用共用的面板外壳 views/panel/fishkit_panel.js，照十一加了「这一阵」（先别记 N 小时）、
+面板改配置（白名单）、体检每一条的「去改」）：五个接口 state / doctor / spend / list（GET）、
+action（POST），数据和规矩在 modules/web_mod.py；这里只注册路由、读请求参数、挡停了的旧实例（一律回「停了」）、兜异常；
+都只回 {status, data} 或 {status: error, message}。terminate 时把本实例的接口从 registered_web_apis 里拿掉。
+页面 views/panel/index.html（不在 metadata 里声明，两个版本自动发现）。
+处理函数的 docstring 只留一句给人看的话（AstrBot 的插件详情页、「管理行为」页原样显示它，统一做法十.4），开发备注写成 # 注释。
 这个文件只注册钩子、分发；逻辑在 modules/（AstrBot 这一层）和 core/（不依赖 AstrBot，单测在 tests/）。
 """
 
@@ -49,14 +52,19 @@ from astrbot.api.provider import ProviderRequest
 from astrbot.api.star import Context, Star, StarTools
 
 from . import fishkit as fk
+from .core import checkup as CK
 from .modules.checkup_mod import BOOT_DELAY, PLATFORM_DELAY, CheckupMod
 from .modules.lm_mod import LMMod, lm_id
 from .modules.memory_mod import CLOSED, MemoryMod, make_masker
 from .modules.web_mod import WebError, WebMod
 
 PLUGIN_NAME = "astrbot_plugin_fatfish_memhyg"
-VERSION = "0.2.1"  # 不带 v（日志、体检、面板显示时前面加 v）；跟 metadata.yaml 的 version、CHANGELOG 第一节一样（契约检查、tests/test_docs.py 对）
+VERSION = "0.3.0"  # 不带 v（日志、体检、面板显示时前面加 v）；跟 metadata.yaml 的 version、CHANGELOG 第一节一样（契约检查、tests/test_docs.py 对）
 TAG = "[记忆卫生]"
+DISPLAY = "鱼力max · 记忆卫生"
+# 体检、README「常见问题」、日志、指令回复里的「去哪改」用 fishkit 1.3.0 的位置表（统一做法十一.1：9 个插件同一张表、
+# 两版 WebUI 上真有的叫法；core/checkup.py 不 import fishkit —— 单测把 core 当顶层包导入 —— 这里挂上）
+CK.WHERE = lambda ref, schema=None, astrbot="": fk.where_text(ref, schema=schema, plugin=PLUGIN_NAME, name=DISPLAY, astrbot=astrbot)
 
 
 def _hook(name, **kw):
@@ -186,6 +194,7 @@ class FatfishMemHyg(Star):
     # ───────── 钩子 ─────────
     @filter.event_message_type(filter.EventMessageType.ALL, priority=sys.maxsize - 2)
     async def on_message(self, event: AstrMessageEvent):
+        """收到消息时：认出改名片冒充管理员的、记下群友明说的禁忌，撤回的话不记。"""
         try:
             self.mem.on_message(event)
         except Exception as e:  # noqa: BLE001
@@ -193,7 +202,8 @@ class FatfishMemHyg(Star):
 
     @filter.event_message_type(filter.EventMessageType.ALL, priority=-sys.maxsize + 10)
     async def on_message_tail(self, event: AstrMessageEvent):
-        """插件都跑完了（排在活人感的收尾之后）：4.30 上先暂记「找它的」这一句（见 MemoryMod.on_message_tail）"""
+        """找它的这一句先记下（机器人正在回时被并进那一轮的也记得上）。"""
+        # 插件都跑完了（排在活人感的收尾之后）：4.30 上先暂记「找它的」这一句（见 MemoryMod.on_message_tail）
         try:
             self.mem.on_message_tail(event)
         except Exception as e:  # noqa: BLE001
@@ -201,7 +211,8 @@ class FatfishMemHyg(Star):
 
     @filter.on_astrbot_loaded()
     async def on_loaded(self):
-        """所有插件都加载完了：马上看一眼 LivingMemory（开机时可能比它先加载）"""
+        """AstrBot 加载完时：看一眼装没装 LivingMemory。"""
+        # 所有插件都加载完了：马上看一眼 LivingMemory（开机时可能比它先加载）
         try:
             self._start_loops()
             self.lm.check()
@@ -211,9 +222,10 @@ class FatfishMemHyg(Star):
 
     @_hook("on_plugin_loaded")
     async def on_star_loaded(self, metadata=None):
-        """有插件装上 / 启用 / 重载完了（AstrBot 在它 initialize 之后调，参数是它的 metadata；本插件自己加载时也会来）：
-        是 LivingMemory → 马上挂；它的处理器还在后台初始化 → 隔 2 秒再看、最多一分钟（30 秒的轮询照旧兜着）。
-        是让路表里的长期记忆插件 → 马上重新算。停了的旧实例什么都不做"""
+        """别的插件装上时：是 LivingMemory 就马上给它当卫生层，是别的长期记忆插件就重新看要不要停用重叠的那块。"""
+        # 有插件装上 / 启用 / 重载完了（AstrBot 在它 initialize 之后调，参数是它的 metadata；本插件自己加载时也会来）：
+        # 是 LivingMemory → 马上挂；它的处理器还在后台初始化 → 隔 2 秒再看、最多一分钟（30 秒的轮询照旧兜着）。
+        # 是让路表里的长期记忆插件 → 马上重新算。停了的旧实例什么都不做
         if self._closed:
             return
         try:
@@ -224,8 +236,9 @@ class FatfishMemHyg(Star):
 
     @_hook("on_plugin_unloaded")
     async def on_star_unloaded(self, metadata=None):
-        """有插件停用 / 卸载 / 重载（AstrBot 先调它的 terminate、再通知我们）：是 LivingMemory → 马上卸下我们那一层；
-        是让路表里的 → 马上重新算（不再让路）。本插件自己停用时也会来一次：这时已经 _closed，什么都不做"""
+        """别的插件卸下时：本插件跟着恢复自己记。"""
+        # 有插件停用 / 卸载 / 重载（AstrBot 先调它的 terminate、再通知我们）：是 LivingMemory → 马上卸下我们那一层；
+        # 是让路表里的 → 马上重新算（不再让路）。本插件自己停用时也会来一次：这时已经 _closed，什么都不做
         if self._closed:
             return
         try:
@@ -235,7 +248,8 @@ class FatfishMemHyg(Star):
 
     @_hook("on_platform_loaded")
     async def on_platform_ready(self):
-        """平台加载完了（两版都有；每个平台来一次）：过几秒体检一次，只把错误 / 警告写进日志（几个平台一起来只跑一次）"""
+        """QQ 平台加载好以后做一次体检（只把要处理的写进日志）。"""
+        # 平台加载完了（两版都有；每个平台来一次）：过几秒体检一次，只把要处理 / 建议写进日志（几个平台一起来只跑一次）
         if self._closed:
             return
         try:
@@ -260,6 +274,7 @@ class FatfishMemHyg(Star):
 
     @filter.on_llm_request(priority=30)
     async def on_llm_req(self, event: AstrMessageEvent, req: ProviderRequest):
+        """要叫模型之前：记下这一句，把跟它有关的几条记忆、说话的这个人、禁忌告诉模型这一轮。"""
         try:
             if not await fk.hook_allows(self.context, event, PLUGIN_NAME):   # 这个会话里关了本插件（4.29.4 钩子照样会来）
                 return
@@ -270,6 +285,8 @@ class FatfishMemHyg(Star):
 
     @filter.on_llm_request(priority=-50)
     async def on_llm_req_late(self, event: AstrMessageEvent, req: ProviderRequest):
+        """装着 LivingMemory 时：它带给模型的记忆里，群友说过别提的拿掉。"""
+        # 开了「召回后按遗忘曲线」再按清晰度标出来 / 拿掉（lm_mod.on_llm_request）
         try:
             if not await fk.hook_allows(self.context, event, PLUGIN_NAME):
                 return
@@ -279,7 +296,8 @@ class FatfishMemHyg(Star):
 
     @filter.on_llm_response(priority=-50)
     async def on_llm_resp(self, event: AstrMessageEvent, resp):
-        """流式输出时 after_message_sent 可能不来：这里按模型原文记下机器人说的（非流式的照旧在 after_sent 里记）"""
+        """模型回完：开着流式输出时在这里记下机器人说的话。"""
+        # 流式输出时 after_message_sent 可能不来：这里按模型原文记下机器人说的（非流式的照旧在 after_sent 里记）
         try:
             if not await fk.hook_allows(self.context, event, PLUGIN_NAME):
                 return
@@ -289,8 +307,9 @@ class FatfishMemHyg(Star):
 
     @_hook("on_decorating_result", priority=sys.maxsize - 2)
     async def on_decorating(self, event: AstrMessageEvent):
-        """发送前（尽量早，在文转图 / TTS / 合并转发之前）：把模型这一条的原文存下来（fk.snapshot_reply_text），after_sent 照样知道它说了什么；
-        跟 send_message_to_user 发过的一样（after_message_sent 不会来）→ 这里就算发完了"""
+        """发出去之前：先记下机器人这一条说了什么（变成图片、语音以后就读不出原文了）。"""
+        # 发送前（尽量早，在文转图 / TTS / 合并转发之前）：把模型这一条的原文存下来（fk.snapshot_reply_text），after_sent 照样知道它说了什么；
+        # 跟 send_message_to_user 发过的一样（after_message_sent 不会来）→ 这里就算发完了
         try:
             if not await fk.hook_allows(self.context, event, PLUGIN_NAME):
                 return
@@ -300,6 +319,7 @@ class FatfishMemHyg(Star):
 
     @filter.after_message_sent(priority=-50)
     async def after_sent(self, event: AstrMessageEvent):
+        """发完：记下机器人自己说的话（模型报错那句不算）。"""
         try:
             if not await fk.hook_allows(self.context, event, PLUGIN_NAME):
                 return
@@ -318,13 +338,14 @@ class FatfishMemHyg(Star):
 
     @memory_cmd.command("我的")
     async def cmd_mine(self, event: AstrMessageEvent, page: str = ""):
-        """看机器人记了我什么（带编号和清晰度）：/记忆 我的 [页码]（私聊里装着 LivingMemory 时，末尾还有它记的你的私聊记忆）"""
+        """看机器人记了你什么（带编号和清晰度）：/记忆 我的 [页码]"""
+        # 私聊里装着 LivingMemory 时，末尾还有它记的你的私聊记忆（L 开头的编号）
         yield event.plain_result(await self._safe_async(self.mem.cmd_mine_async, event, page))
 
     @memory_cmd.command("删")
     async def cmd_del(self, event: AstrMessageEvent, n: str = "", qq: str = ""):
-        """删一条：/记忆 删 <编号>（群主 / 群管理员、AstrBot 管理员：/记忆 删 <编号> <@他 / 人#编码 / QQ号>）；
-        LivingMemory 记的私聊记忆：/记忆 删 L<编号>（先回预览，2 分钟内带「确认」再发才归档）"""
+        """删一条：/记忆 删 <编号>；群主、群管理员能管本群别人的：/记忆 删 <编号> <@他>"""
+        # LivingMemory 记的私聊记忆：/记忆 删 L<编号>（先回预览，2 分钟内带「确认」再发才归档）
         if lm_id(n) is not None:
             yield event.plain_result(await self._safe_async(self.lm.private_delete, event, n, qq))
             return
@@ -332,18 +353,20 @@ class FatfishMemHyg(Star):
 
     @memory_cmd.command("全删")
     async def cmd_wipe(self, event: AstrMessageEvent, a: str = "", b: str = ""):
-        """删我的全部（删前确认一次）；群主 / 群管理员、AstrBot 管理员：/记忆 全删 <@他 / 人#编码 / QQ号>"""
+        """删掉机器人记的你的全部（先问一次）：/记忆 全删"""
+        # 群主 / 群管理员、AstrBot 管理员：/记忆 全删 <@他 / 人#编码 / QQ号>
         yield event.plain_result(self._safe(self.mem.cmd_wipe, event, a, b))
 
     @memory_cmd.command("看")
     async def cmd_view(self, event: AstrMessageEvent, qq: str = "", page: str = ""):
-        """看机器人记了某人什么：/记忆 看 <@他 / 引用他的消息 / 人#编码 / QQ号> [页码]（本群群主、群管理员、AstrBot 管理员）"""
+        """看机器人记了某人什么（本群群主、群管理员、AstrBot 管理员）：/记忆 看 <@他> [页码]"""
+        # 指人认四种：@ 他、引用他的消息、人#编码、QQ 号
         yield event.plain_result(self._safe(self.mem.cmd_view, event, qq, page))
 
     @memory_cmd.command("体检")
     async def cmd_checkup(self, event: AstrMessageEvent):
-        """哪里没设好（只读：不调模型、不改设置）：AstrBot 管理员哪里都能用；本群群主、群管理员在本群能用（只看全局项和本群的）。
-        同一个群 30 秒内只回一次"""
+        """看本插件哪里没设好（只读、不花钱；群主、群管理员、AstrBot 管理员能用）"""
+        # AstrBot 管理员哪里都能用；本群群主、群管理员在本群能用（只看全局项和本群的）。同一个群 30 秒内只回一次
         out = self._safe(self.checkup.cmd, event)
         if not out:   # 这个群 30 秒内回过了：这次不回，也别让 AstrBot 把这一句交给模型（只挡默认的那条链路，不 stop_event）
             try:
@@ -372,10 +395,11 @@ class FatfishMemHyg(Star):
     # ───────── 面板（AstrBot WebUI → 插件 → 打开页面）─────────
     # 五个接口（统一做法四.2）：只回 {status, data} 或 {status: error, message}；停了的旧实例一律回「停了」（不碰数据、不写文件）
     WEB_ROUTES = (("state", "web_state", "GET", "记忆卫生：总览 + 记忆第一页"),
-                  ("doctor", "web_doctor", "GET", "记忆卫生：体检"),
-                  ("spend", "web_spend", "GET", "记忆卫生：花费"),
+                  ("doctor", "web_doctor", "GET", "记忆卫生：体检明细"),
+                  ("spend", "web_spend", "GET", "记忆卫生：花了多少"),
                   ("list", "web_list", "GET", "记忆卫生：记忆（分页搜索）"),
-                  ("action", "web_action", "POST", "记忆卫生：钉住 / 忘掉 / 找回 / 改字 / 删禁忌 / 显示完整号码 / 重新体检"))
+                  ("action", "web_action", "POST", "记忆卫生：钉住 / 忘掉 / 找回 / 改字 / 删禁忌 / 显示完整号码 / 重新体检 / "
+                                                   "改配置（白名单）/ 这一阵（先别记）/ 这段别记"))
 
     def _register_web(self):
         try:
@@ -404,7 +428,7 @@ class FatfishMemHyg(Star):
 
     @classmethod
     def _query_on(cls, key):
-        """这次面板请求带了 key=1 没有（full：「显示完整号码」开着；force：体检「重新检查」）"""
+        """这次面板请求带了 key=1 没有（full：「显示完整号码」开着；refresh / force：体检「重新检查」）"""
         return cls._query(key).strip().lower() in ("1", "true", "yes", "on")
 
     @classmethod
@@ -421,18 +445,19 @@ class FatfishMemHyg(Star):
             return {"status": "error", "message": str(e)}
         except Exception as e:  # noqa: BLE001
             logger.warning(fk.clip(f"{TAG} 面板{what}出错：{e!r}", 200))
-            return {"status": "error", "message": f"{what}出错了，看日志"}
+            return {"status": "error", "message": f"{what}出错了（看日志：WebUI 左侧「数据与日志」→「日志」）"}
 
     async def web_state(self):
-        """总览（GET，面板 15 秒轮询一次）：记忆第一页 + 今天 + 禁忌 + 拦下的 + 最近一次注入 + 体检条；带 full=1 才有原号"""
+        """总览（GET，面板 15 秒轮询一次）：记忆第一页 + 今天 + 禁忌 + 拦下的 + 最近一次带给模型的那段 + 体检汇总；带 full=1 才有原号"""
         return self._serve(lambda: self.snapshot(full=self._want_full()), "读状态")
 
     async def web_doctor(self):
-        """体检（GET；结果缓存 60 秒，带 force=1 重新查）：三.2 的结构 + 「哪里不对」表，打码过；只读"""
-        return self._serve(lambda: self.web.doctor(force=self._query_on("force")), "体检")
+        """状态块和「体检明细」（GET；结果缓存 60 秒，带 refresh=1（面板外壳的「重新检查」）/ force=1 重新查）：
+        三.2 的结构 + headline（一句话状态）+ peers（同类插件），打码过；只读"""
+        return self._serve(lambda: self.web.doctor(force=self._query_on("refresh") or self._query_on("force")), "体检")
 
     async def web_spend(self):
-        """花费（GET）：今天 / 7 天 / 30 天，只有数字"""
+        """花了多少（GET）：今天 / 7 天 / 30 天，只有数字；brief 是状态块第二行最后那一项"""
         return self._serve(self.web.spend, "读花费")
 
     async def web_list(self):
@@ -441,7 +466,7 @@ class FatfishMemHyg(Star):
                                                       full=self._want_full()), "读记忆")
 
     async def web_action(self):
-        """写操作（POST {op, …}）：op 白名单、参数校验；删禁忌先要确认码；不改任何配置"""
+        """写操作（POST {op, …}）：op 白名单、参数校验；删禁忌、「这段别记」先要确认码；配置只改白名单里的几项（save_config，不重载插件）"""
         if self._closed:
             return dict(CLOSED)
         try:
@@ -454,4 +479,4 @@ class FatfishMemHyg(Star):
             return self.web.action(body)
         except Exception as e:  # noqa: BLE001
             logger.warning(fk.clip(f"{TAG} 面板操作出错：{e!r}", 200))
-            return {"status": "error", "message": "出错了，没做成"}
+            return {"status": "error", "message": "出错了，没做成（看日志：WebUI 左侧「数据与日志」→「日志」）"}

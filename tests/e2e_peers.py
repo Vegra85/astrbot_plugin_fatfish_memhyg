@@ -11,7 +11,7 @@
     认出来、挂上写入前过滤；「能挂但没实测过」的版本有标注（日志、面板、体检）；本插件自己的提炼暂停；LM 模式下不带「## 说话的这个人」
     写入前过滤：它库里存的总结、关键事实、用户档案（profile_updates）里的判断和号码洗掉，「明天」换成日期，它自己的字段原样
     召回后的遗忘曲线认得 2.10 以后的条目头：刚写的照常注入；改成 20 天前、不重要 → 拿掉；明着问「还记得吗」→ 留着、标很模糊
-    它换了认不出来的条目头：原样不动，面板和体检写「它的注入格式变了，没在做」，不再说「开」
+    它换了认不出来的条目头：原样不动，面板和体检写「它带给模型的那段格式变了，没在做」，不再说「开」
     后台接口停用 / 启用它：on_plugin_unloaded / on_plugin_loaded 一来就重新看（不用等 30 秒的轮询）
   最后：日志里没有本插件的 Traceback；隐私守护（本插件的日志行、面板默认返回、/记忆 体检 的回复里没有测试号码和名字）
   第零轮（给了 --lm-read <真 LivingMemory 源码目录> 才有）：只读它的源码（ast 解析：不 import、不运行它的任何代码），核对假插件照着写的那几样
@@ -62,7 +62,7 @@ NAMES = ("阿木", "老王")
 LM_NAME = "astrbot_plugin_livingmemory"
 LM_VER = "2.15.0"
 MN_NAME = "astrbot_plugin_mnemosyne"
-FMT_CHANGED = "它的注入格式变了，没在做"
+FMT_CHANGED = "它带给模型的那段格式变了，没在做"
 R = fb.Results()
 check = R.check
 
@@ -433,8 +433,8 @@ async def main():
         items = ((d or {}).get("data") or {}).get("items") or []
         it = next((x for x in items if x.get("id") == "peer.others"), {})
         mi = next((x for x in items if x.get("id") == "model.extract"), {})
-        check(it.get("status") == "ok" and it.get("tip") is True and "让路" in it.get("title", "") and "用不着" in mi.get("title", ""),
-              "体检：给别的长期记忆插件让路（提示）；提炼模型现在用不着", (it.get("title"), mi.get("title")))
+        check(it.get("status") == "info" and "停用了重叠的那块" in it.get("title", "") and "用不着" in mi.get("title", ""),
+              "体检：装着别的长期记忆插件、停用了重叠的那块（提示）；整理记忆用的模型现在用不着", (it.get("title"), mi.get("title")))
 
         # ═════════ 第四轮：假 LivingMemory 2.15.0 ═════════
         print(f"\n[第四轮：换成假 LivingMemory {LM_VER}（召回后按遗忘曲线开着）]")
@@ -456,7 +456,7 @@ async def main():
         check(any(a.get("level") == "tip" and "没测过的版本" in a.get("text", "") for a in st.get("alerts") or []), "面板顶上标了「能挂、没测过的版本」", st.get("alerts"))
         _s, d = await bot.panel("doctor", params={"force": "1"})
         it = next((x for x in ((d or {}).get("data") or {}).get("items") or [] if x.get("id") == "peer.lm"), {})
-        check(it.get("tip") is True and "没实测过" in it.get("now", ""), "体检里也标了（能挂，但没实测过）", it)
+        check(it.get("status") == "info" and "没实测过" in it.get("now", ""), "体检里也标了（能挂，但没实测过：提示）", it)
         i0 = len(llm.extract_calls)
         n0 = len(llm.chat_calls)
         await qq.ask(P(AMU), qq.private(AMU, "早"))
@@ -519,21 +519,22 @@ async def main():
         req = llm.last_chat(n0)
         check("<RAG-Faiss-Memory>" in req and "记忆 #1 | 重要性=" in req, "认不出的条目头：它注入的那段原样不动（不乱删）", req[-400:])
         await fb.wait_for(lambda: any(FMT_CHANGED in ln for ln in bot.our_lines()), 10)
-        check(any(FMT_CHANGED in ln for ln in bot.our_lines()), "日志说了一次「它的注入格式变了，没在做」")
+        check(any(FMT_CHANGED in ln for ln in bot.our_lines()), "日志说了一次「它带给模型的那段格式变了，没在做」")
         _s, d = await bot.panel("state")
         st = (d or {}).get("data") or {}
         lm = st.get("lm") or {}
         check(lm.get("recall") is False and lm.get("recall_why") == FMT_CHANGED
-              and any(a.get("level") == "error" and "注入格式变了" in a.get("text", "") for a in st.get("alerts") or []),
+              and any(a.get("level") == "error" and "格式变了" in a.get("text", "") for a in st.get("alerts") or []),
               "面板：召回后那部分写「格式变了，没在做」（不再是「开」），顶上红条", ({k: lm.get(k) for k in ("recall", "recall_why")}, st.get("alerts")))
         _s, d = await bot.panel("doctor", params={"force": "1"})
         items = ((d or {}).get("data") or {}).get("items") or []
         it = next((x for x in items if x.get("id") == "peer.lm.recall"), {})
         check(it.get("status") == "warn" and FMT_CHANGED in it.get("now", "") and not any("召回后按遗忘曲线开着" in x.get("title", "") for x in items),
-              "体检：召回后按遗忘曲线没在做（它的注入格式变了）", it)
+              "体检：召回后按遗忘曲线没在做（它带给模型的那段格式变了）", it)
         doc_lw = await qq.ask(P(LW), qq.private(LW, "/记忆 体检"), timeout=30)
         replies["体检（AstrBot 管理员私聊）"] = doc_lw
-        check("召回后按遗忘曲线没在做" in doc_lw and FMT_CHANGED in doc_lw, "/记忆 体检 的回复里也写了", doc_lw[:600])
+        check("【建议】" in doc_lw and "召回后按遗忘曲线没在做" in doc_lw and "带给模型的那段原样不动" in doc_lw,
+              "/记忆 体检 的回复里也写了（十.1 的聊天格式：标题、影响、改；「现在」那半句在面板体检明细里）", doc_lw[:600])
 
         print("\n[后台接口停用 / 启用它：on_plugin_unloaded / on_plugin_loaded 一来就重新看]")
         s_, d = await bot.api("PATCH", f"/api/v1/plugins/{LM_NAME}/enabled", json_body={"enabled": False})

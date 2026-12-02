@@ -476,7 +476,7 @@ async def main():
           and sp["tokens"] == {"in": 3000, "hit": 0, "out": 3000} and sp["models"] == {"fake": 3},
           "面板的花费数据：今天的 token、按价格（默认 DeepSeek）折算的钱、按模型分、7 天 / 30 天合计", sp)
     snap = ps.mem.snapshot()
-    check(snap.get("spend", {}).get("calls") == 3 and "提炼" in snap["spend"]["summary"] and snap.get("store", {}).get("health") == "",
+    check(snap.get("spend", {}).get("calls") == 3 and "整理记忆" in snap["spend"]["summary"] and snap.get("store", {}).get("health") == "",
           "面板 state 里带着 spend（花费）和 store（存档状况）", {k: snap.get(k) for k in ("spend", "store")})
     # 升级上来：存档里没有账本、今天已经调过 3 次 → 补进账本，额度不从 0 重新算
     up = TMP / "upgrade"

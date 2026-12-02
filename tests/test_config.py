@@ -3,9 +3,10 @@
 """配置契约 + 时区 + 「还没到的事先不忘」的单测（不用装 AstrBot：跟 test_modules 一样用假的 astrbot 包顶上，几秒钟）：
 python tests/test_config.py [插件目录 默认上一层]
 
-1 配置契约（统一做法二、九）：v0.1.0 的 28 个键都还在、类型没变、没挪组（老清单写死在下面）；每个键都归了类（常用 / 高级 / 界面）；
-  照 AstrBot 的规则数新手默认能看到的项（condition 只在同一层找，没写 default 的按类型补）= 正好 6 项；‼️ 不超过 3 处、都配了 hint；
-  hint 不超过 120 字、不写版本号；labels 写短名、说明放 subtitles；打开「显示高级项」以后每一项都看得到
+1 配置契约（统一做法二、九；v0.3.0 照十.3）：v0.1.0 的 28 个键都还在、类型没变、没挪组（老清单写死在下面）；每个键都归了类（常用 / 高级 / 界面）；
+  照 AstrBot 的规则数新手默认能看到的项（condition 只在同一层找，没写 default 的按类型补）= 正好 5 项（「开启」收进「在哪儿用」的「显示高级项」）；
+  ‼️ 不超过 3 处、都配了 hint；hint 不超过 120 字、不写版本号；labels 写短名、说明放 subtitles；
+  最外层的「还要调别的」（show_section）下拉框：选哪组就只显示哪组，每组都选一遍、组里的「显示高级项」都打开 → 每一项都看得到（不显示的价格、时区除外）
 2 每个键代码里都读到了（show_advanced 这种只管界面的开关除外）：配置换成会记账的字典，把各个入口走一遍，看哪个键没人读
 3 版本一致：metadata.yaml 的 version 跟 main.py 的 VERSION 一样（读文件比，不写死版本号）
 4 时区（统一做法一.5）：extract.tz 填了用它；留空、tz_hours 不是 8 用 tz_hours；留空、tz_hours 是 8 跟 AstrBot（改了 AstrBot 的时区，
@@ -15,7 +16,8 @@ python tests/test_config.py [插件目录 默认上一层]
 都带回退检查（把被测的那条规矩去掉，对应的测试会失败）。
 
 后面各批加配置键的规矩（照这个文件改）：
-  - 只加不删：不改名、不挪组；新键一律挂高级 —— extract 组里的写 "condition": {"show_advanced": true}，别的组整组已经是高级；
+  - 只加不删：不改名、不挪组；新键一律挂高级 —— extract / main 组里的写 "condition": {"show_advanced": true}，
+    别的组整组已经收在「还要调别的」里（分组上挂 "condition": {"show_section": "组的键"}）；
   - 在下面 TIER 里归好类（ADVANCED 里加一行），在 NEW_KEYS 里写上类型；
   - 代码里要真读它：第 2 节会报「没人读」；读它的入口要是不在 exercise() 里，往 exercise() 里加一步。
 号码都是编的 5 位数，名字都是编的。"""
@@ -196,7 +198,7 @@ def at(y, mo, da, h=20, mi=0, tzh=8):
 
 
 # ═════════ 1 配置契约 ═════════
-print("[1 配置契约：老键都在、分好类、新手默认只看见 6 项]")
+print("[1 配置契约：老键都在、分好类、新手默认只看见 5 项]")
 SCHEMA = json.loads((d / "_conf_schema.json").read_text(encoding="utf-8-sig"))
 
 # v0.1.0 的 28 个键（写死：哪一组、什么类型）—— 一个都不能少、类型不能变、不能挪到别的组（老用户的值会丢）
@@ -231,11 +233,16 @@ NEW_KEYS = {
     "recall.speaker_card": "bool",        # 第 8 批：每轮带上「说话的这个人」（memhyg-04）
     "recall.speaker_card_chars": "int",   # 第 8 批：那一节最多多少字（0 = 不带）
     "recall.reaction": "bool",            # 第 8 批：他说「你记错了」「别提了」时管用（memhyg-C2）
+    "main.show_advanced": "bool",         # v0.3.0：「在哪儿用」组里的「显示高级项」（只管界面：收着「开启」总开关，统一做法十.3）
+    "show_section": "string",             # v0.3.0：最外层的「还要调别的」下拉框（只管界面，换掉了「显示全部分组」）
 }
 # 分类：常用 = 新手默认看得到；高级 = 收在「显示高级项」后面；界面 = 只管显示的开关（代码不读）
-COMMON = ["main.enabled", "main.private", "main.group", "main.groups", "extract.provider_id", "extract.daily_max"]
-UI = ["show_advanced", "extract.show_advanced"]
+COMMON = ["main.private", "main.group", "main.groups", "extract.provider_id", "extract.daily_max"]
+UI = ["show_advanced", "extract.show_advanced", "main.show_advanced", "show_section"]
+UI_KEYS = ("show_advanced", "show_section")   # 只管显示什么的开关（照契约检查：不算「新手默认能看到的」）
+HIDDEN = ["extract.tz", "extract.tz_hours", "extract.price_miss", "extract.price_hit", "extract.price_out"]   # 十.3：不在配置页显示（invisible）
 ADVANCED = [
+    "main.enabled",
     "extract.every_rounds", "extract.idle_min", "extract.min_rounds", "extract.group_record", "extract.max_facts",
     "extract.timeout_sec", "extract.tz", "extract.tz_hours",
     "extract.daily_token_max", "extract.price_miss", "extract.price_hit", "extract.price_out",
@@ -247,7 +254,7 @@ ADVANCED = [
     "livingmemory.mode", "livingmemory.write_filter", "livingmemory.recall_fade", "livingmemory.other_memory",
 ]
 TIER = {**{k: "常用" for k in COMMON}, **{k: "界面" for k in UI}, **{k: "高级" for k in ADVANCED}}
-ADV_GROUPS = ("forget", "recall", "guard", "livingmemory")   # 整组挂最外层的 show_advanced
+ADV_GROUPS = ("forget", "recall", "guard", "livingmemory")   # 整组收在最外层的「还要调别的」（show_section）里
 TYPES = {"int", "float", "bool", "string", "text", "list", "file", "object", "template_list", "dict"}
 TYPE_DEFAULT = {"int": 0, "float": 0.0, "bool": False, "string": "", "text": "", "list": [], "file": [],
                 "object": {}, "template_list": [], "dict": {}}
@@ -324,13 +331,13 @@ def visible(items, vals, path="", on=True, shown=None, obvious=None):
             obvious.append(p)
         if v.get("type") == "object":
             visible(v.get("items") or {}, vals.get(k) if isinstance(vals.get(k), dict) else {}, p + ".", vis, shown, obvious)
-        elif vis and k != "show_advanced":
+        elif vis and k not in UI_KEYS:
             shown.append(p)
     return shown, obvious
 
 
-def open_all(vals):
-    """把每一层的 show_advanced 都打开（用户点了「显示高级项」）"""
+def open_all(vals, section="none"):
+    """把每一层的 show_advanced 都打开（用户点了「显示高级项」），最外层的「还要调别的」选 section"""
     vals = copy.deepcopy(vals)
 
     def go(x):
@@ -340,7 +347,18 @@ def open_all(vals):
             for v in x.values():
                 go(v)
     go(vals)
+    if "show_section" in vals:
+        vals["show_section"] = section
     return vals
+
+
+def opened_all(schema):
+    """「还要调别的」每个选项都选一遍（组里的「显示高级项」都打开），合起来能看到哪些项"""
+    out = set()
+    for sec in (schema.get("show_section") or {}).get("options") or ["none"]:
+        got, _o = visible(schema, open_all(defaults(schema), sec))
+        out |= set(got)
+    return out
 
 
 LEAVES = leaves(SCHEMA)
@@ -357,7 +375,7 @@ check(all(k in LEAVES and LEAVES[k].get("type") == t for k, t in NEW_KEYS.items(
       {k: LEAVES.get(k, {}).get("type") for k in NEW_KEYS})
 check(set(TIER) == set(LEAVES) and len(TIER) == len(COMMON) + len(UI) + len(ADVANCED),
       "每个键都归了类（常用 / 高级 / 界面），没有重复、没有对不上的", (sorted(set(LEAVES) - set(TIER)), sorted(set(TIER) - set(LEAVES))))
-check(all(k.split(".")[-1] == "show_advanced" for k in UI), "「界面」类只有 show_advanced（只管显示，代码不读）")
+check(all(k.split(".")[-1] in UI_KEYS for k in UI), "「界面」类只有 show_advanced / show_section（只管显示，代码不读）")
 
 bad = []
 for p, v in NODES.items():
@@ -379,7 +397,7 @@ check(not bad, "每一项的 type 是 AstrBot 认的、default 类型对、都�
 
 DEF = defaults(SCHEMA)
 shown, obvious = visible(SCHEMA, DEF)
-check(shown == COMMON, f"新手默认能看到的正好是这 {len(COMMON)} 项：main 四项 + 提炼模型 + 每天上限", shown)
+check(shown == COMMON, f"新手默认能看到的正好是这 {len(COMMON)} 项：私聊、群里、只在这些群 + 整理记忆用的模型 + 每天上限（「开启」收起来了）", shown)
 check(len(shown) <= 8, "默认能看到的不超过 8 项（统一做法二.2）", len(shown))
 check(set(shown) == {k for k, t in TIER.items() if t == "常用"} and not (set(shown) & set(ADVANCED)), "常用的都看得到、高级的一个都不露")
 check(obvious == ["main", "extract.provider_id"] and len(obvious) <= 3,
@@ -387,22 +405,38 @@ check(obvious == ["main", "extract.provider_id"] and len(obvious) <= 3,
 all_obv = [p for p, v in NODES.items() if v.get("obvious_hint")]
 check(all(NODES[p].get("hint") for p in all_obv) and set(all_obv) == set(obvious), "写了 obvious_hint 的都配了 hint（没 hint 不显示 ‼️），藏起来的项里也没多写", all_obv)
 mh, ph = SCHEMA["main"].get("hint", ""), SCHEMA["extract"]["items"]["provider_id"]
-check(mh.startswith("第一次用：") and "便宜" in mh and "/记忆 体检" in mh and "LivingMemory" in mh and "卫生层" in mh,
-      "「第一次用」那句：选便宜的模型、发 /记忆 体检、装了 LivingMemory 自动当卫生层", mh)
+check(mh.startswith("管在哪儿记：") and "第一次用：" in mh and "便宜" in mh and "/记忆 体检" in mh and "「正常」" in mh and "LivingMemory" not in mh
+      and len(mh) <= 80 and SCHEMA["main"].get("obvious_hint") and not NODES["main.enabled"].get("obvious_hint"),
+      "「第一次用」那句（‼️，默认露出的第一块「在哪儿用」）：先说这一块管什么（十一.7），再说选便宜的模型、发 /记忆 体检、写着「正常」就好；"
+      "不超过 80 字；第一屏不提 LivingMemory", mh)
 check(ph.get("hint", "").startswith("最该选的一项：") and "留空 = 用对话模型（往往最贵）" in ph.get("hint", "")
       and "选个便宜的" in ph.get("description", "") and ph.get("_special") == "select_provider",
-      "提炼模型：hint 开头「最该选的一项：」、写明留空 = 对话模型（往往最贵）、描述带「选个便宜的」、用 select_provider", ph)
-opened, _o = visible(SCHEMA, open_all(DEF))
-check(set(opened) == set(LEAVES) - set(UI), "打开「显示高级项」以后每一项都看得到（condition 指的键都在同一层、值对得上）",
-      sorted(set(LEAVES) - set(UI) - set(opened)))
+      "整理记忆用的模型：hint 开头「最该选的一项：」、写明留空 = 对话模型（往往最贵）、描述带「选个便宜的」、用 select_provider", ph)
+opened = opened_all(SCHEMA)
+check(opened == set(LEAVES) - set(UI) - set(HIDDEN),
+      "「还要调别的」每一组都选一遍、组里的「显示高级项」都打开 → 每一项都看得到（不显示的价格、时区除外；condition 指的键都在同一层、值对得上）",
+      (sorted(set(LEAVES) - set(UI) - set(HIDDEN) - opened), sorted(opened & set(HIDDEN))))
 sa = [p for p in NODES if p.split(".")[-1] == "show_advanced"]
-check(sorted(sa) == sorted(UI) and all(NODES[p].get("type") == "bool" and NODES[p].get("default") is False for p in sa)
-      and SCHEMA["show_advanced"].get("description") == "显示全部分组"
-      and SCHEMA["extract"]["items"]["show_advanced"].get("description") == "显示这一组的高级项",
-      "两个 show_advanced：bool、默认关；最外层「显示全部分组」、extract 组里「显示这一组的高级项」")
-check(all("照样生效" in NODES[p].get("hint", "") for p in sa), "show_advanced 的 hint 说清「关着只是收起来、改过的照样生效」")
-check(all(SCHEMA[g].get("condition") == {"show_advanced": True} and SCHEMA[g].get("collapsed") is True for g in ADV_GROUPS),
-      "forget / recall / guard / livingmemory 整组挂最外层 show_advanced，再加 collapsed（4.29.4 不认 collapsed、照常展开）")
+check(sorted(sa) == sorted(["show_advanced", "extract.show_advanced", "main.show_advanced"])
+      and all(NODES[p].get("type") == "bool" and NODES[p].get("default") is False for p in sa)
+      and SCHEMA["show_advanced"].get("invisible") is True
+      and NODES["extract.show_advanced"].get("description") == NODES["main.show_advanced"].get("description") == "显示高级项",
+      "三个 show_advanced：bool、默认关；最外层老的「显示全部分组」藏起来（键留着）；组里的统一叫「显示高级项」（十.3）")
+check(all("照样生效" in NODES[p].get("hint", "") for p in ("extract.show_advanced", "main.show_advanced")),
+      "「显示高级项」的 hint 说清「关着只是收起来、改过的照样生效」")
+ss = SCHEMA.get("show_section") or {}
+grp_names = [str(SCHEMA[g].get("description") or "").split("（", 1)[0].strip() for g in ADV_GROUPS]
+check(ss.get("type") == "string" and ss.get("default") == "none" and ss.get("options") == ["none"] + list(ADV_GROUPS)
+      and ss.get("labels") == ["不调"] + grp_names and ss.get("description") == "还要调别的"
+      and ss.get("hint") == "选哪块就只显示哪块；不调 = 收起来，改过的照样生效。" and list(SCHEMA).index("show_section") == list(SCHEMA).index("show_advanced") + 1,
+      "「还要调别的」：string、默认 \"none\"（不调）、选项是四个收起来的分组（labels 是分组的中文名）、description / hint 照十.3", ss)
+check(all(SCHEMA[g].get("condition") == {"show_section": g} and not SCHEMA[g].get("collapsed") for g in ADV_GROUPS),
+      "forget / recall / guard / livingmemory 整组挂「还要调别的」（选了就直接摊开：去掉 collapsed）")
+check(NODES["main.enabled"].get("condition") == {"show_advanced": True} and list(SCHEMA["main"]["items"])[-2:] == ["show_advanced", "enabled"]
+      and SCHEMA["main"].get("description") == "在哪儿用",
+      "「开启」总开关收进「在哪儿用」组里的「显示高级项」（十.3），组名不再写「总开关」")
+check(sorted(p for p, v in NODES.items() if v.get("invisible")) == sorted(HIDDEN + ["show_advanced"]),
+      "不在配置页显示的（invisible）：价格三项、时区两项、老的「显示全部分组」；别的都看得见", sorted(p for p, v in NODES.items() if v.get("invisible")))
 ext = SCHEMA["extract"]["items"]
 check(all(ext[k.split(".", 1)[1]].get("condition") == {"show_advanced": True} for k in ADVANCED if k.startswith("extract.")),
       "extract 组里的高级项都挂组内的 show_advanced", [k for k in ADVANCED if k.startswith("extract.") and ext[k.split(".", 1)[1]].get("condition") != {"show_advanced": True}])
@@ -420,7 +454,7 @@ for p, v in NODES.items():
     o = v["options"]
     if v.get("default") not in o:
         opt_bad.append(f"{p}: default 不在 options 里")
-    for fld in ("labels", "subtitles"):
+    for fld in ("labels", "subtitles") if p != "show_section" else ("labels",):   # 「还要调别的」只有短名，不要说明
         if not isinstance(v.get(fld), list) or len(v[fld]) != len(o):
             opt_bad.append(f"{p}: {fld} 跟 options 不一样多")
     if any(len(str(x)) > 12 for x in v.get("labels") or ()):
@@ -437,10 +471,10 @@ mut["forget"].pop("condition")
 mshown, _ = visible(mut, defaults(mut))
 mut2 = copy.deepcopy(SCHEMA)
 mut2["extract"]["items"]["every_rounds"]["condition"] = {"show_advanced": "true"}   # 字符串 "true" 不等于 true（WebUI 用 !==）
-m2open, _ = visible(mut2, open_all(defaults(mut2)))
+m2open = opened_all(mut2)
 mut3 = copy.deepcopy(SCHEMA)
 mut3["recall"]["condition"] = {"advanced": True}   # 分组本身只看最外层：最外层没有这个键 → 永远不显示
-m3open, _ = visible(mut3, open_all(defaults(mut3)))
+m3open = opened_all(mut3)
 check(len(mshown) == len(COMMON) + 8 and "extract.every_rounds" not in m2open and not any(p.startswith("recall.") for p in m3open),
       "回退检查：去掉一组的 condition → 多露 8 项；condition 写成字符串 \"true\"、指向同一层没有的键 → 永远看不到（上面几条测得出这些毛病）",
       (len(mshown), "extract.every_rounds" in m2open, [p for p in m3open if p.startswith("recall.")]))
@@ -526,7 +560,7 @@ asyncio.run(exercise(pr))
 need = {k for k, t in TIER.items() if t != "界面"}
 unread = sorted(need - seen)
 check(not unread, f"配置里的 {len(need)} 个键（不算 show_advanced）代码里都读到了", unread)
-check(not ({"show_advanced", "extract.show_advanced"} & seen), "show_advanced 只管界面：代码里不读（收起来的项照样生效）", sorted(seen & set(UI)))
+check(not (set(UI) & seen), "show_advanced / show_section 只管界面：代码里不读（收起来的项照样生效）", sorted(seen & set(UI)))
 check("extract.tz" in seen and "forget.hold_future" in seen, "这一批新加的 extract.tz、forget.hold_future 都有人读")
 check(sorted((need | {"extract.nobody_reads_me"}) - seen) == ["extract.nobody_reads_me"],
       "回退检查：schema 里多一个没人读的键 → 这一条会报出来（上面那条测得出「加了键忘了接」）")

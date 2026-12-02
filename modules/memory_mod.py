@@ -90,6 +90,7 @@ store.daily["calls"] 只算真调成的（跟账本对得上）：面板、e2e �
 import asyncio
 import importlib
 import inspect
+import json
 import math
 import re
 import sys
@@ -106,6 +107,7 @@ except Exception:  # pragma: no cover
     TextPart = None
 
 from .. import fishkit as fk
+from ..core import checkup as CK
 from ..core import dates, extract, hygiene, recall, text
 from ..core.conf import Sub, id_list, num, truthy, tz_override
 from ..core.forget import STATE_NAME, Curve
@@ -122,18 +124,18 @@ TRIP_SEC = 600          # 熔断多久（到点放一个试试，成了就恢复
 TRIP_MAX = 6 * 3600     # 最长停 6 小时；试成了、或者到了第二天，从 10 分钟重新算
 FAIL_DAY_MIN = 5        # 一天里失败满「每天上限」次（至少 5 次）：今天不再提炼（失败不扣次数，可超时的那次服务商多半照样收钱）
 FEATURE = "extract"     # 账本里的用途名
-FEATURE_NAME = {"extract": "提炼"}
+FEATURE_NAME = {"extract": "整理记忆"}   # 给人看的用途名（v0.3.0 起「提炼」改叫「整理记忆」，统一做法十.4）
 TOKEN_CAP = 10 ** 10    # extract.daily_token_max 最大能填多少（夹范围用）
 PENDING_FILE = "pending.json"
 PENDING_TTL = 72 * 3600  # 攒着的聊天：72 小时以前的开机丢掉
 PENDING_GAP = 5.0        # pending.json 最快几秒写一次（存档循环 5 秒一轮）
 PRICES = (("miss", 0.15), ("hit", 0.003), ("out", 0.6))   # 美元 / 百万 token（跟活人感一样按 DeepSeek），只用来在面板折算钱
-READONLY = "（系统提示）存档现在读不了（多半被杀毒 / 同步盘占着），这次没删；过一会儿再试，或者请管理员重启插件。"
+READONLY = "（系统提示）存档现在读不了（多半被杀毒 / 同步盘占着），这次没删；过一会儿再试，或者请管理员重载插件（插件卡片底部的刷新图标）。"
 CONFIRM_SEC = 120
 PAGE = 15               # /记忆 我的、/记忆 看 每页几条（超过才分页）
 # 提炼时拦下的原因 → 中文名：日志、事件、面板（snapshot 的 block_names）用同一份
 BLOCK_NAME = {"inferred": "推断", "hearsay": "转述", "joke": "玩笑 / 假设", "directive": "像指令", "no_src": "没出处", "empty": "空的",
-              "wiped": "提炼时他全删了", "recalled": "撤回了", "other_bot": "别家机器人", "bot_only": "只有机器人说过",
+              "wiped": "整理时他全删了", "recalled": "撤回了", "other_bot": "别家机器人", "bot_only": "只有机器人说过",
               "ungrounded": "对不上原话（只记不拦）"}
 SHADOW = ("ungrounded",)   # 只计数不拦的（影子）：存在今天的 shadow 里，不算「拦下」
 TENT_TTL = 900          # 暂记行（4.30 被并进正在回的那一轮的那种）一直定不下来：15 分钟后宁可多记一句找它的话（转正）
@@ -151,12 +153,12 @@ NOT_APPLICABLE = (
     ("busy_before_turn", "本插件不自己发起一轮：「发起之前先查是不是正在回」不适用"),
     ("web_search", "本插件不用网页搜索"),
 )
-CLOSED = {"status": "error", "message": "这个插件实例已经停了（停用 / 重载过）：刷新一下页面"}
+CLOSED = {"status": "error", "message": "这个插件实例已经停了（关掉过 / 重载过）：刷新一下页面"}
 ADMIN_FORGET_WHY = "群管理员忘掉的"
 OUTRANKED = "（系统提示）他的身份比你高（本群群主 / AstrBot 管理员），他的记忆你动不了；要处理请找 AstrBot 管理员。"
 KIND_NAME = {"fact": "一条记忆", "taboo": "一条禁忌"}
 MASKED_EDIT = ("新文字里有打码以后才有的「{tok}」（面板默认把名字打成「阿*」、号码打成「[号]」）：先打开右上角「显示完整号码」，"
-               "在原文上改 —— 不然名字会被永久存成打码的样子，之后每轮注入给模型的也是它")
+               "在原文上改 —— 不然名字会被永久存成打码的样子，之后每轮带给模型的也是它")
 FULL_LOG_GAP = 300      # 面板「显示完整号码」：5 分钟内只记一条日志（面板 20 秒轮询一次）
 EXPLICIT_PER_DAY = 10   # 明说「记住」加急：每人每天最多几次（再多照常攒，不加急）
 EXPLICIT_IDLE = 60.0    # extract.explicit_idle_sec 的默认值：明说「记住」以后停多少秒没人说话就提炼
@@ -173,10 +175,22 @@ NEVER_WHY = "他说他没说过"
 REACT_NAME = {"never": "说没说过", "deny": "说没这回事", "correct": "说记错了", "avoid": "说别提了"}
 MARK_NAME = {"correct": "说过记错了", "deny": "说过没这回事"}   # /记忆 我的、面板上的标记
 AVOID_MARK = "说过不想聊（问起才提）"
+# /记忆 我的 最后一行（统一做法十.7、体验调研第六节 19）：跟 AstrBot 自带的关系 —— /reset 清的是对话记录、清不掉这里记的；
+# 这里删了，对话记录里的原话还在（/reset 以前模型还看得到）；想让模型每轮知道是谁在说话，开 AstrBot 的「用户识别」（会把 QQ 号发给模型）
+ASTR_NOTE = ("跟 AstrBot 自带的不是一回事：/reset 只清对话记录，清不掉这里记的；这里删了，对话记录里的原话还在（/reset 以后才没）；"
+             "想让模型每轮都知道是谁在说话，可以请管理员开 AstrBot 的「用户识别」（" + fk.where_text("astrbot:provider_settings.identifier")
+             + "；会把 QQ 号发给模型）。")
+# 「这一阵」（v0.3.0，统一做法十一.4）：面板设的临时设置，到点自己恢复（fishkit Holds，存在 memory.json 的 holds 一节）。
+# 只做收紧的：先别记 N 小时 —— 这阵子那里的聊天不记、不整理（不花钱）；已经记下的照样想得起来；禁忌、防冒充照常（那是他明说的）。
+# 群键：「*」所有群、「p」私聊、单个群 masker.key("g", 群号)（存档里不放原号）；所有群那一条不管私聊
+HOLD_KINDS = {"norec": "先别记"}
+HOLD_SCOPE = {"*": "所有群", "p": "私聊"}
+PENDING_REF = re.compile(r"^s:[a-z]{12}$")   # 面板「还没整理的聊天」每一行的 ref（masker.key("s", 会话)：不放原号）
+FIND_BACK = "AstrBot 管理员能在面板里找回"
 LAST_KEEP = 20          # 最近一次注入的那段：留几个会话（只在内存、打码过）
 # 第 9 批（面板：服务端分页搜索、改字、拦下的样本）
 PANEL_PAGE = 50         # 面板「记忆」一页几条
-LIST_STATUS = {"active": "在用的", "pinned": "钉住的", "clear": "清楚的", "fuzzy": "记得不太清的", "faint": "想不起来的",
+LIST_STATUS = {"active": "在用的", "pinned": "钉住的", "clear": "清楚的", "fuzzy": "有点模糊的", "faint": "快想不起来的",
                "marked": "他说过不对 / 不想提的", "about": "别人说的关于他的", "old": "已改 / 忘掉 / 淡出的（能找回）",
                "superseded": "已改的", "forgotten": "忘掉的", "faded": "淡出的", "all": "全部"}
 MEM_OPS = ("pin", "unpin", "forget", "restore", "del_taboo", "edit", "reveal")   # web_action 认的（体检 recheck 在 modules/web_mod.py）
@@ -189,6 +203,19 @@ _SID_OK = re.compile(r"^[#＃]?\s*\d{1,9}$")         # 禁忌 / 记忆的短编�
 _PERSON_CODE = re.compile(r"^人\s*[#＃]\s*([a-z2-7]{4})$", re.I)   # 「人#9c1e」：回复里给的编码
 _GROUP_CODE = re.compile(r"^群\s*[#＃]\s*([a-z2-7]{4})$", re.I)    # 「群#k3fa」：面板搜索框里填的群编码
 _AT_TEXT = re.compile(r"^@.*[(（](\d{5,})[)）]$")                   # AstrBot 把 @ 写进文字里的样子：「@阿木(号码)」
+
+
+_SCHEMA = []   # _conf_schema.json（读一次；日志、指令回复里写配置项的中文名、去哪改用）
+
+
+def _schema():
+    if not _SCHEMA:
+        try:
+            d = json.loads((Path(__file__).resolve().parent.parent / "_conf_schema.json").read_text(encoding="utf-8-sig"))
+        except Exception:  # noqa: BLE001
+            d = {}
+        _SCHEMA.append(d if isinstance(d, dict) else {})
+    return _SCHEMA[0]
 
 
 def make_masker(data_dir):
@@ -298,6 +325,15 @@ def _raw_sender(event):
     except Exception:  # noqa: BLE001
         pass
     return str(snd.get("card") or ""), str(snd.get("nickname") or name or ""), str(snd.get("role") or "")
+
+
+def _group_name(event):
+    """群名（OneBot 的消息事件多半不带：拿不到 → ""）；只给「这一阵」选群下拉存一份，面板上打码显示"""
+    try:
+        g = getattr(getattr(event, "message_obj", None), "group", None)
+        return str(getattr(g, "group_name", "") or "")[:60]
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def _raw_text(event):
@@ -570,6 +606,10 @@ class MemoryMod:
         self.ledger = fk.CostLedger(self.store, section="ledger", clock=self.clock())
         if not had_ledger:
             self._seed_ledger()
+        # 「这一阵」（十一.4）：面板设的「先别记 N 小时」（到点懒失效，重启照算：存的是绝对时间）；见过的群（选群下拉，重启不空）。
+        # 都存在 memory.json 里（holds、seen_groups 两节）；见过的群跟着下一次写盘写（lazy：不为它单独标脏）
+        self.holds = fk.Holds(self.store, kinds=HOLD_KINDS, clock=self.clock(), on_change=self._hold_log)
+        self.seen = fk.SeenGroups(self.store, self.masker, lazy=True)
         self.pending = {}       # 会话 -> {"lines": [...], "last": 时间, "fail_at": 时间, "fails": 连着失败几次}（落盘在 pending.json）
         self._pjs = None        # pending.json：fishkit 的 JsonStore（单独用时第一次用到才打开，见 _pend_open）
         self._pjob = None       # pending.json 正在线程里写的那一次
@@ -608,6 +648,100 @@ class MemoryMod:
     # ───────── 配置 ─────────
     def sub(self, name):
         return Sub(self.p.config, name)
+
+    @staticmethod
+    def say(level, msg):
+        """写一行日志（前面加「[记忆卫生]」，5 位以上的数字打掉）：面板改配置、「这一阵」的审计用"""
+        _say(level, f"{TAG} {msg}")
+
+    def where(self, ref):
+        """ref → 去哪改那一句（fishkit 1.3.0 的位置表：main.py 挂在 core/checkup.WHERE 上；日志、指令回复里的「去哪改」都用它）"""
+        return CK.where_of(ref, _schema(), "")
+
+    # ───────── 「这一阵」：先别记 N 小时（统一做法十一.4）─────────
+    def hold_key(self, scope):
+        """会话（umo）→「这一阵」的群键：群 → masker.key("g", 群号)（12 个字母，存档里不放原号）；私聊 →「p」"""
+        pu = fk.parse_umo(scope)
+        if pu["type"] == "group" and pu["group_id"]:
+            return self.masker.key("g", pu["group_id"])
+        return "p"
+
+    def held(self, scope, now=None):
+        """这个会话现在是不是「先别记」→ 那一条（Holds.view 的行）/ None。群里的同时认「所有群」那一条，私聊只认「私聊」那一条"""
+        gk = self.hold_key(scope)
+        try:
+            return self.holds.active("norec", gk, star=gk != "p", now=now)
+        except Exception:  # noqa: BLE001
+            return None
+
+    @staticmethod
+    def _to(t):
+        """「到 21:00」/「到明天 08:00」"""
+        t = str(t or "")
+        return "到" + (" " if t[:1].isascii() else "") + t
+
+    def hold_note(self, scope, now=None):
+        """/记忆 我的 顶上那句（不然机器人嘴上答应「记住了」，群友会以为记了）：「这个群设了「先别记」，到 21:00 自己恢复：…」；没有 → "" """
+        h = self.held(scope, now)
+        if not h:
+            return ""
+        where = {"*": "所有群", "p": "私聊里"}.get(str(h.get("gk") or ""), "这个群")
+        return (f"（系统提示）{where}设了「先别记」，{self._to(h.get('until_text'))}自己恢复：这阵子说的不记、不整理；"
+                "已经记下的照样想得起来。")
+
+    def _hold_log(self, event, h):
+        """「这一阵」设 / 撤 / 到点恢复：记一笔事件（面板「最近发生的」）+ 一行日志（只有「所有群」「私聊」和打码的群编号，没有原号）"""
+        where, what, till = str(h.get("where") or ""), str(h.get("what") or ""), str(h.get("until_text") or "")
+        ww = (where + " " + what) if where[-1:].isascii() and where else (where + what)
+        if event == "add":
+            text = f"面板「这一阵」：{ww}，{self._to(till)}自己恢复（这阵子那里的聊天不记、不整理）"
+        elif event == "undo":
+            text = f"面板「这一阵」撤销了：{ww}（原来{self._to(till)}）"
+        else:
+            text = f"面板「这一阵」到点了：{ww}（原来{self._to(till)}），恢复照常记"
+        try:
+            self.store.event(fk.scrub_digits(text))
+            _say("info", f"{TAG} {text}")
+        except Exception as e:  # noqa: BLE001  记日志出错不影响设 / 撤
+            _warn(f"{TAG} 「这一阵」记日志出错：{e!r}")
+
+    def web_hold(self, body, now=None):
+        """面板「这一阵」→ 先别记 N 小时：{kind: norec, scope: * / p / 选群下拉给的 ref, hours | until: morning} →
+        {"ok", "msg", "undo"}。只在本插件自己记的时候有用（装着 LivingMemory / 停用了重叠的那块时本来就不记：不设，说清楚）"""
+        kind = body.get("kind")
+        if not isinstance(kind, str) or kind not in HOLD_KINDS:
+            return {"ok": False, "msg": "不认识的操作"}
+        if not self.on():
+            return {"ok": False, "msg": "「开启 鱼力max · 记忆卫生」关着：本来就不记（要打开：" + self.where("plugin:main.enabled") + "）"}
+        if not self.standalone():
+            return {"ok": False, "msg": "现在是 LivingMemory（或者别的长期记忆插件）在记：本插件本来就不另外记，「先别记」管不到它们"}
+        scope = body.get("scope", "*")
+        if not isinstance(scope, str) or not scope:
+            return {"ok": False, "msg": "参数不对：scope 要是「所有群」「私聊」或者选群下拉里给的那个"}
+        if scope in HOLD_SCOPE:
+            gk, show = scope, HOLD_SCOPE[scope]
+        else:
+            gid = self.seen.from_ref(scope)
+            if gid is None:
+                return {"ok": False, "msg": "页面过期了（选的那个群认不出了）：刷新一下再点"}
+            gk, show = self.masker.key("g", gid), self.masker.gid(gid)
+        r = self.holds.add(kind, gk, hours=body.get("hours"), until=body.get("until"), show=show, now=now)
+        if not r.get("ok"):
+            return r
+        self.p.save(force=True)   # 马上落盘：重载插件 / 重启以后照样在
+        msg = r["msg"] + "这阵子那里的聊天不记、不整理（不花钱）；已经记下的照样想得起来。"
+        if self.store.readonly:
+            msg += "（存档现在读不了：重载插件以后这一条就没了）"
+        return dict(r, msg=msg)
+
+    def web_unhold(self, body, now=None):
+        """「这一阵」列表里的撤销：{id} → {"ok", "msg"}（已经没了也算 ok，照实说）"""
+        hid = body.get("id")
+        if not isinstance(hid, str) or not hid.startswith(tuple(k + "|" for k in HOLD_KINDS)):
+            return {"ok": False, "msg": "参数不对：id 要是「这一阵」列表里那一条给的"}
+        r = self.holds.undo(hid, now=now)
+        self.p.save(force=True)
+        return r
 
     # ───────── 时区（统一做法一.5）：extract.tz → tz_hours 改过（不是 8）→ 跟 AstrBot → 认不出按北京时间 ─────────
     def tz_choice(self):
@@ -1144,7 +1278,8 @@ class MemoryMod:
             return False
         self._held = ("failed", now)
         if self._say_once("fail_cap", d["day"], "warning", f"{TAG} 今天提炼已经失败了 {fk.fmt_count(lim)} 次（失败不扣次数，可超时的那几次服务商多半照样收了钱）："
-                                                           "今天不再试，攒着的聊天留着，明天接着提炼；多半是模型连不上、太慢（配置 → 提炼 → 用哪个模型，换一个快的）"):
+                                                           "今天不再试，攒着的聊天留着，明天接着提炼；多半是模型连不上、太慢（换一个快的："
+                                                           + self.where("plugin:extract.provider_id") + "）"):
             self.store.event(f"今天提炼失败满 {fk.fmt_count(lim)} 次：今天不再试", now)
         return True
 
@@ -1158,8 +1293,8 @@ class MemoryMod:
         if self._capped_day == day:
             return
         self._capped_day = day
-        _say("info", f"{TAG} 今天的提炼次数到上限了（{fk.fmt_count(cap)} 次，配置 → 提炼 → 每天最多几次）：今天不再提炼，聊天、想起来照常；"
-                     f"还没提炼的聊天先攒着（重启不丢），每个会话只留最近 {MAX_LINES} 行，再多就扔掉最早的（面板「今天」里记着扔掉了几行）；明天接着提炼")
+        _say("info", f"{TAG} 今天的提炼次数到上限了（{fk.fmt_count(cap)} 次，{self.where('plugin:extract.daily_max')}）：今天不再提炼，聊天、想起来照常；"
+                     f"还没提炼的聊天先攒着（重启不丢），每个会话只留最近 {MAX_LINES} 行，再多就扔掉最早的（面板「现在怎么在用」里记着扔掉了几行）；明天接着提炼")
         self.store.event(f"今天的提炼次数到上限了（{fk.fmt_count(cap)} 次）", now)
 
     def _hour_window(self, now):
@@ -1178,7 +1313,7 @@ class MemoryMod:
         day = self.store.today(now)["day"]
         c = fk.fmt_count
         if cap <= 0:
-            self._say_once("off", day, "info", f"{TAG} 提炼关着（配置里每天最多提炼 0 次）：只想起以前记的，不新记")
+            self._say_once("off", day, "info", f"{TAG} 整理记忆关着（{self.where('plugin:extract.daily_max')} 填了 0）：只想起以前记的，不新记")
             return None
         if self.left_today(now)[0] <= 0:
             self._held = ("daily", now)
@@ -1194,7 +1329,7 @@ class MemoryMod:
         if tok and est > tok:
             # 上限比这一次提炼的估算还小（提示词本身就一千多 token）：账本每次都会拒，明天也一样 —— 说清楚，别说「明天再记」
             self._held = ("tokens_small", now)
-            if self._say_once("tokens_small", day, "warning", f"{TAG} 每天提炼最多用 {c(tok)} token（配置 → 提炼 → 每天最多多少 token），"
+            if self._say_once("tokens_small", day, "warning", f"{TAG} 每天提炼最多用 {c(tok)} token（{self.where('plugin:extract.daily_token_max')}），"
                                                               f"比一次提炼的用量（约 {c(est)}）还小：一次都提炼不了；调大（至少 {c(self.min_est_tokens() * 2)} 左右）或者填 0（不限）"):
                 self.store.event(f"每天的 token 上限（约 {c(tok)}）比一次提炼还小：提炼不了", now)
             return None
@@ -1206,7 +1341,7 @@ class MemoryMod:
             return {"est": est, "t": float(now)}
         if "token" in str(why or ""):   # fishkit 给的原因：「…今天已经用了约 N token（上限）」/「…今天已经调了 N 次（上限）」
             self._held = ("tokens", now)
-            if self._say_once("tokens", day, "info", f"{TAG} 今天提炼用的 token 到上限了（约 {c(tok)}，配置 → 提炼 → 每天最多多少 token）："
+            if self._say_once("tokens", day, "info", f"{TAG} 今天提炼用的 token 到上限了（约 {c(tok)}，{self.where('plugin:extract.daily_token_max')}）："
                                                     f"今天不再提炼，聊天、想起来照常；还没提炼的聊天先攒着（每个会话最多 {MAX_LINES} 行），明天接着提炼"):
                 self.store.event(f"今天提炼用的 token 到上限了（约 {c(tok)}）", now)
         else:
@@ -1262,7 +1397,7 @@ class MemoryMod:
             r = {"id": "", "how": f"选模型出错：{type(e).__name__}", "chat_model": False, "ok": False}
         if cfg and r.get("chat_model"):
             r["missing"] = True
-            r["how"] = "配置里选的提炼模型找不到了，先用对话模型"
+            r["how"] = "「用哪个模型整理记忆」选的那个找不到了，先用对话模型"
         return r
 
     def _note_model(self, pick, now):
@@ -1272,8 +1407,8 @@ class MemoryMod:
         if pick.get("chat_model") and pick.get("id"):
             day = self.store.today(now)["day"]
             self._say_once("chat_model", day, "info", f"{TAG} 提炼用的是对话模型「{fk.clip(pick['id'], 40)}」"
-                           + ("（配置里选的那个找不到了）" if pick.get("missing") else "（配置 → 提炼 → 用哪个模型 留空）")
-                           + "：往往最贵；建议选一个便宜、快、不开思考的")
+                           + ("（选的那个找不到了）" if pick.get("missing") else "（没另选模型）")
+                           + "：往往最贵；建议在" + self.where("plugin:extract.provider_id") + "选一个便宜、快、不开思考的")
 
     def _failed(self, scope, p, ex, ticket=None):
         """这一次没调成（超时、抛错、role=err、没有模型）：退回名额（失败不扣）、失败数 +1、这个会话退避、全局连续失败 5 次熔断"""
@@ -1358,7 +1493,7 @@ class MemoryMod:
         c = fk.fmt_count
         if gave:
             msg = (f"{self._where(scope)}提炼模型两次都没按格式回，这 {c(len(gave))} 句放弃了"
-                   "（多半是开了思考、或者回到一半断了：配置 → 提炼 → 用哪个模型，换一个便宜、不开思考的）")
+                   "（多半是开了思考、或者回到一半断了：换一个便宜、不开思考的 —— " + self.where("plugin:extract.provider_id") + "）")
             _say("warning", f"{TAG} {msg}")
             self.store.event(msg, now)
         else:
@@ -1367,14 +1502,14 @@ class MemoryMod:
                   f"同一段连着 {PARSE_GIVEUP} 次认不出才放弃；这次花了 token，照样算一次）")
 
     def _dropped(self, scope, n, now=None):
-        """攒满 80 行扔掉最早的：计入今天的 dropped_lines（面板「今天」里看得到）；日志每天只说一次"""
+        """攒满 80 行扔掉最早的：计入今天的 dropped_lines（面板「现在怎么在用」里看得到）；日志每天只说一次"""
         if n <= 0:
             return
         now = time.time() if now is None else now
         self.store.bump("dropped_lines", n, now=now, soft=True)
         day = self.store.today(now)["day"]
         self._say_once("dropped", day, "info", f"{TAG} {self._where(scope)}攒着的聊天超过 {MAX_LINES} 行，最早的开始扔掉了"
-                       "（多半是今天的提炼次数用完了，或者提炼模型连不上）：今天扔掉了几行面板「今天」里有")
+                       "（多半是今天的提炼次数用完了，或者提炼模型连不上）：今天扔掉了几行面板「现在怎么在用」里有")
 
     def spend_info(self, now=None):
         """花费（面板、体检用）：今天提炼几次 / 上限、token（没命中缓存的输入 / 命中缓存的 / 输出；拿不到的按字数估，est 标出来）、
@@ -1495,6 +1630,11 @@ class MemoryMod:
         card, nick, role = _raw_sender(event)
         g = self.sub("guard")
         gid = str(event.get_group_id() or "")
+        if gid:
+            try:   # 「这一阵」选群下拉：见过的群（原号只在本插件的存档里；面板只拿 ref + 打码的编号、群名）
+                self.seen.saw(gid, _group_name(event))
+            except Exception:  # noqa: BLE001
+                pass
         if gid and role == "owner":
             self.store.note_owner(gid, uid)   # 群主：QQ 告诉我们的身份，记下来（只在这个群里保护他）
         prot = self.protected_ids(gid)
@@ -1619,7 +1759,7 @@ class MemoryMod:
           ④ 已经记下的：出处只有它的「忘掉」（why=原话撤回了，面板能找回），有好几条的只从出处里去掉它；
           ⑤ 禁忌的出处是它的：只有本人撤回的才删（通知里撤的人 = 禁忌是谁的、不是别人撤的）—— 删禁忌是真删、找不回来；
              群管理员清理刷屏撤回的只从出处里去掉它，禁忌留着（不然之后机器人又会那么叫他）。
-        LivingMemory 当家时它自己存的消息本插件管不到（README 写明）；本插件以前记的、禁忌照样处理。
+        LivingMemory 当家时它自己存的消息本插件管不到（docs/详细说明.md 写明）；本插件以前记的、禁忌照样处理。
         → {"pending", "forgot", "trimmed", "taboos", "taboos_kept"} / None（关着、没有消息 id）"""
         if not truthy(self.sub("guard").get("recall_forget"), True):
             return None
@@ -2075,7 +2215,7 @@ class MemoryMod:
         said = str(said or "").strip()
         if said and self.watch:
             self._replied(event, scope, said)   # 机器人回了这一轮：他的下一句才算对刚提起的那几条的反应（memhyg-C2）
-        if p is None or not said:
+        if p is None or not said or self.held(scope):   # 先别记的这阵子：机器人回的话也不记
             return False
         now = time.time() if now is None else float(now)
         if fk.once(event, "memhyg_bot_line"):
@@ -2107,8 +2247,10 @@ class MemoryMod:
         msg = str(msg or "").strip()
         if not msg or self._recalled_early(event) or fk.event_origin(event) not in fk.PERSON_ORIGINS:
             return None
-        self._pend_open()   # 第一次用到：把重启前攒的（pending.json）接上
         scope = event.unified_msg_origin
+        if self.held(scope):   # 面板「这一阵」设了先别记：这阵子的话不记（明说「记住」的也不记，不加急）
+            return None
+        self._pend_open()   # 第一次用到：把重启前攒的（pending.json）接上
         card, nick, _role = _raw_sender(event)
         uid = str(event.get_sender_id() or "")
         ln = {
@@ -2302,6 +2444,8 @@ class MemoryMod:
             # 这个群 / 私聊在配置里关掉了（保存配置会重载插件，新实例从 pending.json 接回了以前攒的）：不提炼、不花钱 ——
             # 关掉 = 这里不记（攒着的在 _pend_restore / idle_loop 里丢掉）
             return False
+        if self.held(scope, now):   # 面板「这一阵」设了先别记：这阵子不整理（不花钱）；之前攒的到点以后接着整理
+            return False
         self._settle(scope, now)   # 4.30 的暂记行：能定的先定下来（被并进去的转正，被停掉 / 被拦下的丢掉；退避中也定，事件引用早点放掉）
         if scope in self.busy:
             return False
@@ -2354,6 +2498,7 @@ class MemoryMod:
             try:
                 if self.watch:
                     self._sweep_watch()   # 提起以后 10 分钟他没再说话：按「没说不对」结算（memhyg-C2）
+                self.holds.sweep()        # 「这一阵」到点的清掉（每条记一行「到点了，恢复」）
                 if not self.standalone():
                     continue
                 self._pend_open()
@@ -2576,6 +2721,7 @@ class MemoryMod:
         rounds = len(users)
         mine = sum(1 for ln in users if str(ln.get("uid") or "") == str(uid)) if uid else rounds
         others = []
+        held = None
         if not self.scope_on(scope):
             mode = "off"
         elif self.p.lm.layer_active():
@@ -2583,6 +2729,8 @@ class MemoryMod:
         elif callable(getattr(self.p.lm, "yielding", None)) and self.p.lm.yielding():
             mode = "yield"
             others = [str(e.get("name") or e.get("key")) for e in getattr(self.p.lm, "others", ()) or ()]
+        elif self.held(scope, now):
+            mode, held = "held", self.held(scope, now)   # 面板「这一阵」设了先别记（之前攒的留着，到点以后接着整理）
         elif cap <= 0:
             mode = "no_extract"
         else:
@@ -2608,22 +2756,28 @@ class MemoryMod:
         return {"mode": mode, "rounds": rounds, "mine": mine, "every": every, "min_rounds": min_r, "idle_min": idle,
                 "rounds_left": max(0, every - rounds), "idle_left_min": idle_left, "left_today": left, "daily_max": cap,
                 "busy": scope in self.busy, "retry_min": retry, "fails": int(_f(p.get("fails"))), "breaker_min": breaker,
-                "held": kind, "readonly": bool(self.store.readonly), "urgent": urgent, "urgent_wait_sec": xwait, "others": others}
+                "held": kind, "readonly": bool(self.store.readonly), "urgent": urgent, "urgent_wait_sec": xwait, "others": others,
+                "hold_until": str((held or {}).get("until_text") or ""), "hold_where": str((held or {}).get("gk") or "")}
 
     def progress_text(self, scope, uid="", now=None, mine=True):
         """progress 写成一句给人看的（只说事实，系统口吻）。mine=False（体检里说这个群）：不写「你说的几句」"""
         g = self.progress(scope, uid, now)
         m = g["mode"]
         if m == "off":
-            return "本插件在这里没开（配置 → 总开关 / 在哪儿用），不会记。"
+            return "本插件在这里没开，不会记（" + self.off_why(scope) + "）。"
+        if m == "held":
+            where = {"*": "所有群", "p": "私聊里"}.get(g["hold_where"], "这里")
+            return (f"{where}设了「先别记」，{self._to(g['hold_until'])}自己恢复：这阵子说的不记、不整理"
+                    + (f"；之前攒的 {g['rounds']} 轮到点以后接着整理" if g["rounds"] else "") + "。")
         if m == "lm":
             return "现在是 LivingMemory 在记：本插件只当它的卫生层（写进它的库之前洗一道），自己不另外记。"
         if m == "yield":
             who = "、".join(g.get("others") or ()) or "别的长期记忆插件"
-            return (f"装着别的长期记忆插件（{who}）：按配置本插件让路，只留禁忌、防冒充和 /记忆 自助，不另外记"
+            return (f"装着别的长期记忆插件（{who}）：「{self._name('livingmemory.other_memory')}」设成了「只留禁忌、防冒充、自助」，"
+                    "停用了本插件跟它重叠的那块，只留禁忌、防冒充和 /记忆 自助，不另外记"
                     "（它停用 / 卸载以后自动恢复）。")
         if m == "no_extract":
-            return "提炼关着（配置里每天最多整理 0 次）：只想起以前记的，不会新记。"
+            return "整理记忆关着（「" + self._name("extract.daily_max") + "」填了 0）：只想起以前记的，不会新记。"
         if g["readonly"]:
             return "存档现在读不了（多半被杀毒 / 同步盘占着）：先不整理，攒着的聊天留着；占用解除后会自动恢复。"
         if g["busy"]:
@@ -2635,7 +2789,8 @@ class MemoryMod:
                 f"今天的整理次数用完了（每天 {fk.fmt_count(g['daily_max'])} 次），明天再记。"
         if g["held"] == "tokens_small":
             return ((head if g["rounds"] else "这里还没攒下要整理的聊天（攒了 0 句）：")
-                    + "配置里「每天最多用多少 token」比整理一次的用量还小，一次都整理不了（明天也一样）：请管理员调大，或者填 0（不限）。")
+                    + "「" + self._name("extract.daily_token_max") + "」比整理一次的用量还小，一次都整理不了（明天也一样）："
+                    "请管理员调大，或者填 0（不限）（" + self.where("plugin:extract.daily_token_max") + "）。")
         if g["held"] == "tokens":
             return (head if g["rounds"] else "这里还没攒下要整理的聊天（攒了 0 句）：") + "今天整理用的 token 到上限了，明天再记。"
         if g["held"] == "failed" and g["rounds"]:
@@ -2664,6 +2819,23 @@ class MemoryMod:
             when = (f"还差 {g['rounds_left']} 轮会整理一次"
                     + (f"（聊满 {g['min_rounds']} 轮以后停 {_n(g['idle_min'])} 分钟也会）" if idle_too else "") + "。")
         return head + when + today
+
+    @staticmethod
+    def _name(key):
+        """配置项的中文名（_conf_schema.json 的 description，一字不差）"""
+        return CK.name_of(key, _schema())
+
+    def off_why(self, scope):
+        """这个会话没开：是哪一项（「开启」关着 /「群里用」关着 / 不在「只在这些群里用」里 /「私聊里用」关着）+ 去哪改"""
+        if not self.on():
+            return "「" + self._name("main.enabled") + "」关着：" + self.where("plugin:main.enabled")
+        pu = fk.parse_umo(scope)
+        m = self.sub("main")
+        if pu["type"] == "group":
+            if not truthy(m.get("group"), True):
+                return "「" + self._name("main.group") + "」关着：" + self.where("plugin:main.group")
+            return "这个群不在「" + self._name("main.groups") + "」里：" + self.where("plugin:main.groups")
+        return "「" + self._name("main.private") + "」关着：" + self.where("plugin:main.private")
 
     # ───────── /记忆 指令（系统口吻）─────────
     def _here(self, event):
@@ -2739,9 +2911,18 @@ class MemoryMod:
     def _no_view_right(self, event):
         """不让看别人的：按场合说清楚谁能看"""
         if not fk.group_id_of(event):
-            return "（系统提示）私聊里看别人的记忆只给 AstrBot 管理员（群主、群管理员在自己群里能看本群的）；看自己的发 /记忆 我的。"
+            out = "（系统提示）私聊里看别人的记忆只给 AstrBot 管理员（群主、群管理员在自己群里能看本群的）；看自己的发 /记忆 我的。"
+            try:
+                ids = self.p.context.get_config().get("admins_id") or []
+            except Exception:  # noqa: BLE001
+                ids = None
+            if isinstance(ids, (list, tuple)) and not any(str(x).strip().isdigit() and len(str(x).strip()) >= 5 for x in ids):
+                # AstrBot 管理员里一个 QQ 号都没有（出厂是 ["astrbot"]）：多半是装插件的人自己，告诉他下一步（跟 /记忆 体检被拒时一样）
+                out += "\n要在私聊里用：在 WebUI 的" + fk.where_text("astrbot:admins_id") + "里填上你的 QQ 号（私聊发 /sid 能看到号）。"
+            return out
         if not truthy(self.sub("guard").get("group_admin_manage"), True):
-            return "（系统提示）看别人的记忆只给 AstrBot 管理员（本插件配置里关了「群主 / 群管理员能管本群的记忆」）；看自己的发 /记忆 我的。"
+            return ("（系统提示）看别人的记忆只给 AstrBot 管理员（「" + self._name("guard.group_admin_manage") + "」关着："
+                    + self.where("plugin:guard.group_admin_manage") + "）；看自己的发 /记忆 我的。")
         return "（系统提示）看别人的记忆只给本群群主、群管理员和 AstrBot 管理员；看自己的发 /记忆 我的。"
 
     def _outranked(self, role, target, scope):
@@ -2774,7 +2955,8 @@ class MemoryMod:
         elif self.p.lm.installed():
             lm_line = "装着 LivingMemory：它记的不在这里，也不归本插件删（要删请管理员用它自己的指令）。"
         elif callable(getattr(self.p.lm, "yielding", None)) and self.p.lm.yielding():
-            lm_line = "装着别的长期记忆插件：它记的不在这里，也不归本插件删（本插件按配置给它让路，只留禁忌和以前记的）。"
+            lm_line = ("装着别的长期记忆插件：它记的不在这里，也不归本插件删（「" + self._name("livingmemory.other_memory")
+                       + "」设成了「只留禁忌、防冒充、自助」：本插件停用了跟它重叠的那块，只留禁忌和以前记的）。")
         else:
             lm_line = ""
         if not items and not abouts:
@@ -2853,7 +3035,10 @@ class MemoryMod:
         return f"到约 {day} 之前不会忘" if f.get("date_approx") else f"到 {day} 之前不会淡"
 
     def cmd_mine(self, event, page="", lm_private=False):
-        return self._list_text(str(event.get_sender_id()), self._here(event), page=page, event=event, lm_private=lm_private)
+        out = self._list_text(str(event.get_sender_id()), self._here(event), page=page, event=event, lm_private=lm_private)
+        # 面板「这一阵」设了先别记：顶上说一句（不然机器人嘴上答应「记住了」，群友会以为记了；进度那句里已经说了的不重复）
+        note = self.hold_note(fk.umo_of(event)) if self.standalone() else ""
+        return (note + "\n" + out) if note and "先别记" not in out else out
 
     def _lm_private_ok(self, event):
         """LivingMemory 里他的私聊记忆那一块这条消息里能不能用（lm.private_ok；单测的假环境、出错 → 不能）"""
@@ -2866,17 +3051,18 @@ class MemoryMod:
     async def cmd_mine_async(self, event, page=""):
         """/记忆 我的（main.py 调这个）：照旧先列本插件记的（同步的 cmd_mine）；私聊里、LivingMemory 那一块能用时（lm.private_ok：
         版本测过、它引擎的方法签名对得上、作用域是 legacy / session），第一页末尾再接一节「LivingMemory 里你的私聊记忆」
-        （它的引擎是 async 的，所以放这里）。那一块不能用 / 读出错 → 跟以前一样"""
+        （它的引擎是 async 的，所以放这里）。那一块不能用 / 读出错 → 跟以前一样。
+        最后一行（v0.3.0，统一做法十.7）：跟 AstrBot 自带的关系（ASTR_NOTE）"""
         lm = getattr(self.p, "lm", None)
         if int(_short_num(page) or 1) > 1 or not self._lm_private_ok(event):
-            return self.cmd_mine(event, page)
+            return self.cmd_mine(event, page) + "\n" + ASTR_NOTE
         try:
             sec = await lm.private_section(event)
         except Exception as e:  # noqa: BLE001
             _warn(f"{TAG} 读 LivingMemory 的私聊记忆出错（这一节不显示）：{e!r}")
             sec = ""
         out = self.cmd_mine(event, page, lm_private=bool(sec))
-        return out + ("\n" + sec if sec else "")
+        return out + ("\n" + sec if sec else "") + "\n" + ASTR_NOTE
 
     def cmd_view(self, event, qq="", page=""):
         """看某人的：AstrBot 管理员哪里都能看（群里只看本群的、私聊里看所有地方的）；本群群主、群管理员只在本群、只看本群的"""
@@ -2897,7 +3083,8 @@ class MemoryMod:
         if role == "astrbot":
             foot = f"删一条：/记忆 删 <编号> {code}（真删，先回一次确认）　全删：/记忆 全删 {code}"
         else:
-            foot = f"忘掉一条：/记忆 删 <编号> {code}　全忘掉：/记忆 全删 {code}（群主、群管理员是「忘掉」：不再想起，AstrBot 管理员能在面板里找回）"
+            foot = (f"忘掉一条：/记忆 删 <编号> {code}　全忘掉：/记忆 全删 {code}（群主、群管理员是「忘掉」：不再想起，{FIND_BACK}："
+                    + fk.panel_where("鱼力max · 记忆卫生")["text"] + "）")
         return self._list_text(target, self._here(event), whose=code, page=pg, cmd=f"/记忆 看 {code}", foot=foot, mask=True)
 
     def _audit(self, me, label, what, now=None, detail=""):
@@ -3336,7 +3523,8 @@ class MemoryMod:
         for sc, v in list(self.pending.items()):
             if not v.get("lines"):
                 continue
-            row = {"where": self._where_panel(sc), "rounds": self._rounds(v), "lines": len(v["lines"]), "busy": sc in self.busy}
+            row = {"where": self._where_panel(sc), "rounds": self._rounds(v), "lines": len(v["lines"]), "busy": sc in self.busy,
+                   "ref": self.masker.key("s", sc), "held": bool(self.held(sc, now))}
             try:
                 row["text"] = self.progress_text(sc, "", now, mine=False)
             except Exception:  # noqa: BLE001
@@ -3346,6 +3534,55 @@ class MemoryMod:
             rows.append(row)
         rows.sort(key=lambda r: -r["rounds"])
         return rows[:PENDING_SHOWN]
+
+    def pending_scope(self, ref):
+        """面板「还没整理的聊天」那一行的 ref → 会话（umo）/ None（整理过了、清掉了）。ref 是 masker.key("s", 会话)，重启也认得"""
+        for sc in list(self.pending):
+            if self.masker.key("s", sc) == ref:
+                return sc
+        return None
+
+    def pending_size(self, scope):
+        """（还没整理的有几句, 几轮）"""
+        p = self.pending.get(scope) or {}
+        return len(p.get("lines") or ()), (self._rounds(p) if p else 0)
+
+    def drop_pending(self, scope, now=None):
+        """「这段别记」（面板，确认码在 web_mod 里核过了）：这个会话还没整理的那几句扔掉，不拿去整理（pending.json 马上写掉）→ {"ok", "msg"}。
+        正在整理（调着模型）的不扔：那一批已经交给模型了"""
+        now = time.time() if now is None else float(now)
+        if self.store.closed:
+            return {"ok": False, "msg": CLOSED["message"]}
+        if scope in self.busy:
+            return {"ok": False, "msg": "这一段正在整理（调着模型），扔不了：等它整理完再看"}
+        p = self.pending.get(scope)
+        if not p or not p.get("lines"):
+            return {"ok": False, "msg": "这一段已经没了（整理过了，或者被清掉了）：刷新一下"}
+        n = len(p["lines"])
+        for ln in p["lines"]:
+            ln.pop("_ev", None)   # 暂记行的事件引用放掉
+        self.pending.pop(scope, None)
+        self._touch(scope)
+        self._flush_pending_now()
+        where = self._where_panel(scope)
+        text = f"面板里扔掉了 {where} 还没整理的 {fk.fmt_count(n)} 句（这段别记）"
+        self.store.event(text, now)
+        _say("info", f"{TAG} {text}")
+        self.p.save(force=True)
+        return {"ok": True, "msg": f"扔掉了 {where} 还没整理的 {fk.fmt_count(n)} 句：不会拿去整理、不会记下来。"}
+
+    def raw_of(self, fid):
+        """面板「改字」要的那一条原文（不用开整页的「显示完整号码」，体验调研 1201）→ {"ok", "id", "sid", "text"} / {"ok": False, "msg"}。
+        只给在用的那一条；记一行日志（只有编号，不写原文）"""
+        if not isinstance(fid, str) or not _ID_OK.match(fid):
+            return {"ok": False, "msg": "参数不对：id 要是这一条的编号（面板列表里给的）"}
+        f = self.store.find(fid)
+        if not f:
+            return {"ok": False, "msg": "没找到这一条（可能刚被删了）"}
+        if f.get("status", "active") != "active":
+            return {"ok": False, "msg": "只能改在用的：已改 / 忘掉的先「找回」再改"}
+        _say("info", f"{TAG} 面板取了一条记忆的原文来改字（#{f.get('sid')}）")
+        return {"ok": True, "id": fid, "sid": f.get("sid"), "text": str(f.get("text") or "")}
 
     @staticmethod
     def cards(today, sp):

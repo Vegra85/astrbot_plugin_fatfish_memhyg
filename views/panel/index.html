@@ -5,840 +5,451 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>鱼力max · 记忆卫生</title>
 <style>
-  :root {
-    --bg:#ffffff; --fg:#1f2328; --muted:#656d76; --line:#e5e7eb; --card:#f6f8fa; --accent:#2563eb;
-    --bad:#c62828; --bad-bg:#fdecea; --warn:#9a5b00; --warn-bg:#fff4d6; --ok:#15803d; --ok-bg:#e7f6ec; --skip:#6b7280; --skip-bg:#f1f3f5;
-  }
-  html[data-theme="dark"] {
-    --bg:#16181d; --fg:#e6e6e6; --muted:#9aa4b2; --line:#2c313a; --card:#1e2128; --accent:#60a5fa;
-    --bad:#f87171; --bad-bg:#3b1e1e; --warn:#fbbf24; --warn-bg:#3a2f12; --ok:#4ade80; --ok-bg:#14301f; --skip:#9ca3af; --skip-bg:#24272e;
-  }
-  * { box-sizing:border-box; }
-  body { margin:0; padding:16px; background:var(--bg); color:var(--fg); font:14px/1.6 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
-  h2 { font-size:15px; margin:22px 0 8px; }
-  p { margin:4px 0; }
-  a { color:var(--accent); }
-  .muted { color:var(--muted); }
-  .sub { color:var(--muted); margin:0 0 10px; font-size:13px; }
-  .top { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; }
-  .top .brand { font-size:15px; }
-  .top .brand b { font-size:16px; }
-  .top .tools { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
-  .sep { color:var(--muted); margin:0 2px; }
-  .ok { color:var(--ok); } .warn { color:var(--warn); } .bad { color:var(--bad); }
-  .switch { display:inline-flex; align-items:center; gap:6px; cursor:pointer; user-select:none; padding:2px 10px; border:1px solid var(--line); border-radius:16px; }
-  .switch input { margin:0; }
-  body.full .switch { border-color:var(--warn); color:var(--warn); }
-  .fullbar { margin:10px 0 0; padding:6px 12px; border-radius:8px; background:var(--warn-bg); color:var(--warn); border:1px solid var(--warn); font-weight:600; }
-  .err { margin:10px 0 0; padding:6px 12px; border-radius:8px; background:var(--bad-bg); color:var(--bad); }
-  .okbar { margin:10px 0 0; padding:6px 12px; border-radius:8px; background:var(--ok-bg); color:var(--ok); }
-  .alert { margin:10px 0 0; padding:6px 12px; border-radius:8px; border:1px solid var(--line); }
-  .alert.error { background:var(--bad-bg); border-color:var(--bad); color:var(--bad); font-weight:600; }
-  .alert.warn { background:var(--warn-bg); border-color:var(--warn); color:var(--warn); }
-  .alert.tip { background:var(--card); color:var(--fg); }
-  .docbar { display:block; width:100%; text-align:left; margin:12px 0 0; padding:8px 12px; border-radius:8px; border:1px solid var(--line); font:inherit; cursor:pointer; background:var(--skip-bg); color:var(--fg); }
-  .docbar.error { background:var(--bad-bg); border-color:var(--bad); color:var(--bad); }
-  .docbar.warn { background:var(--warn-bg); border-color:var(--warn); color:var(--warn); }
-  .docbar.ok { background:var(--ok-bg); border-color:var(--ok); color:var(--ok); }
-  .tabs { display:flex; flex-wrap:wrap; gap:6px; margin:14px 0 6px; border-bottom:1px solid var(--line); padding-bottom:8px; }
-  .tabs button { font:inherit; font-size:13px; padding:4px 14px; border-radius:16px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer; margin:0; }
-  .tabs button:hover { border-color:var(--accent); color:var(--accent); }
-  .tabs button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
-  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; min-width:0; }
-  .card b { display:block; font-size:20px; overflow-wrap:anywhere; }
-  .card b.model { font-size:15px; padding:3px 0; }
-  .card span { color:var(--muted); font-size:12px; display:block; }
-  .card small { display:block; color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
-  .card.warn { border-color:var(--warn); background:var(--warn-bg); }
-  .card.warn b, .card.warn small { color:var(--warn); }
-  .note { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; overflow-wrap:anywhere; }
-  .wrap { overflow-x:auto; border:1px solid var(--line); border-radius:10px; -webkit-overflow-scrolling:touch; }
-  table { border-collapse:collapse; width:100%; min-width:640px; }
-  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
-  th { color:var(--muted); font-weight:500; font-size:12px; background:var(--card); white-space:nowrap; }
-  tbody tr:last-child td { border-bottom:none; }
-  td.ops { white-space:nowrap; }
-  td.warncell { color:var(--warn); background:var(--warn-bg); }
-  tr.free td { color:var(--muted); }
-  .empty { color:var(--muted); padding:10px; }
-  .tag { display:inline-block; padding:0 6px; border-radius:6px; font-size:12px; border:1px solid var(--line); white-space:nowrap; margin:2px 4px 0 0; }
-  .tag.clear, .tag.ok { color:var(--ok); border-color:var(--ok); }
-  .tag.fuzzy, .tag.warn { color:var(--warn); border-color:var(--warn); }
-  .tag.faint, .tag.forgotten, .tag.faded, .tag.bad, .tag.error { color:var(--bad); border-color:var(--bad); }
-  .tag.pinned, .tag.tip { color:var(--accent); border-color:var(--accent); }
-  .tag.superseded, .tag.skip { color:var(--skip); border-color:var(--skip); }
-  .marks { margin-top:2px; }
-  .bar { height:6px; background:var(--line); border-radius:3px; width:80px; margin-top:4px; }
-  .bar i { display:block; height:100%; border-radius:3px; background:var(--accent); }
-  .raw { color:var(--warn); }
-  button { font:inherit; font-size:12px; padding:3px 8px; border-radius:6px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer; margin:0 4px 2px 0; }
-  button:hover { border-color:var(--accent); color:var(--accent); }
-  button:disabled { opacity:.5; cursor:default; }
-  button.danger { border-color:var(--bad); color:var(--bad); }
-  .toolbar { display:flex; gap:8px; flex-wrap:wrap; margin:0 0 8px; align-items:center; }
-  .toolbar input { flex:1 1 260px; min-width:0; }
-  input, select, textarea { font:inherit; font-size:13px; padding:3px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); max-width:100%; }
-  textarea { width:100%; min-width:220px; resize:vertical; }
-  .editbox .sub { margin:4px 0; }
-  .confirm { margin:0 0 10px; padding:8px 12px; border:1px solid var(--bad); border-radius:8px; background:var(--bad-bg); color:var(--bad); }
-  .pager { display:inline-flex; gap:6px; align-items:center; margin-left:auto; }
-  .log { padding-left:18px; margin:0; }
-  .log li { margin:2px 0; overflow-wrap:anywhere; }
-  .plain { list-style:none; padding:0; margin:6px 0; }
-  .plain li { margin:2px 0; }
-  .row { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
-  .row h2 { margin:14px 0 6px; }
-  .lead { font-size:15px; margin:6px 0 10px; }
-  details summary { cursor:pointer; color:var(--accent); }
-  pre { margin:4px 0 0; padding:8px 10px; white-space:pre-wrap; word-break:break-all; background:var(--card); border:1px solid var(--line); border-radius:8px; font:12px/1.5 ui-monospace,Consolas,monospace; max-height:320px; overflow:auto; }
-  .foot { margin-top:28px; padding-top:10px; border-top:1px solid var(--line); color:var(--muted); font-size:12px; display:flex; flex-wrap:wrap; gap:6px 18px; }
-  @media (max-width: 520px) { body { padding:10px; } .top .brand { font-size:14px; } .card b { font-size:18px; } .pager { margin-left:0; } }
+  /* 外壳（fishkit_panel.js）自带样式；这里只放本插件那几块用的 */
+  .mh-bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:4px 0 8px; }
+  .mh-bar input[type=search] { min-width:220px; flex:1 1 260px; }
+  .mh-pager { display:inline-flex; gap:6px; align-items:center; margin-left:auto; }
+  .mh-tag { display:inline-block; padding:0 6px; border-radius:6px; font-size:12px; border:1px solid var(--fp-line); white-space:nowrap; margin:2px 4px 0 0; }
+  .mh-tag.clear { color:var(--fp-good); border-color:var(--fp-good); }
+  .mh-tag.fuzzy, .mh-tag.warn { color:var(--fp-warn); border-color:var(--fp-warn); }
+  .mh-tag.faint, .mh-tag.bad { color:var(--fp-badfg); border-color:var(--fp-bad); }
+  .mh-tag.pinned, .mh-tag.tip { color:var(--fp-acc); border-color:var(--fp-acc); }
+  .mh-tag.superseded, .mh-tag.forgotten, .mh-tag.faded, .mh-tag.skip { color:var(--fp-muted); }
+  .mh-raw { color:var(--fp-warn); }
+  .mh-marks { margin-top:2px; }
+  .mh-cbar { height:6px; background:var(--fp-line); border-radius:3px; width:80px; margin-top:4px; }
+  .mh-cbar i { display:block; height:100%; border-radius:3px; background:var(--fp-acc); }
+  .mh-edit textarea { width:100%; min-width:220px; resize:vertical; }
+  .mh-log { padding-left:18px; margin:4px 0; }
+  .mh-log li { margin:2px 0; overflow-wrap:anywhere; }
+  .mh-pre { margin:4px 0 0; padding:8px 10px; white-space:pre-wrap; word-break:break-all; background:var(--fp-card); border:1px solid var(--fp-line);
+            border-radius:8px; font:12px/1.5 ui-monospace,Consolas,monospace; max-height:320px; overflow:auto; }
+  .mh-p { margin:4px 0; }
+  .mh-kv { margin:2px 0; }
 </style>
 </head>
 <body>
-<header class="top">
-  <div class="brand">
-    <b id="t-name">鱼力max · 记忆卫生</b> <span id="t-ver" class="muted"></span><span class="sep">·</span><span id="t-astr" class="muted">AstrBot ?</span><span class="sep">·</span>总开关：<span id="t-sw" class="muted">?</span><span class="sep">·</span><span id="t-mode" class="muted"></span>
-  </div>
-  <div class="tools">
-    <label class="switch" title="默认关；刷新页面就关，开着 5 分钟后自动关"><input type="checkbox" id="full"> 显示完整号码</label>
-    <span id="upd" class="muted"></span>
-  </div>
-</header>
-<div id="fullbar" class="fullbar" hidden>正在显示完整号码和群名，截图前记得关（<span id="fullleft">5:00</span> 后自动关）</div>
-<div id="err" class="err" hidden></div>
-<div id="note" class="okbar" hidden></div>
-<div id="alerts"></div>
-<button type="button" id="docbar" class="docbar unknown">体检：读取中…</button>
-
-<nav class="tabs" id="tabs">
-  <button type="button" data-tab="home" class="on">总览</button>
-  <button type="button" data-tab="mem">记忆</button>
-  <button type="button" data-tab="taboo">禁忌</button>
-  <button type="button" data-tab="blocked">拦下的</button>
-  <button type="button" data-tab="doctor">体检</button>
-  <button type="button" data-tab="spend">花费</button>
-  <button type="button" data-tab="faq">哪里不对</button>
-</nav>
-
-<section id="tab-home">
-  <p class="sub">像人一样记：只记谁、什么时候、说了 / 做了什么；对人的揣测不记；「明天」写成日期；新说法取代旧的（旧的留着标「已改」）；会淡、会模糊。群友自己能 /记忆 我的、/记忆 删。</p>
-  <h2>今天</h2>
-  <div class="cards">
-    <div class="card"><b id="c-calls">-</b><span>今天提炼（次 / 上限）</span><small id="c-calls-s"></small></div>
-    <div class="card"><b id="c-tok">-</b><span>提炼用的 token</span><small id="c-tok-s"></small></div>
-    <div class="card"><b id="c-blocked">-</b><span>今天拦下了几条</span><small id="c-blocked-s"></small></div>
-    <div class="card"><b id="c-dropped">-</b><span>今天扔掉了几句</span><small id="c-dropped-s"></small></div>
-    <div class="card" id="c-model-card"><b id="c-model" class="model">-</b><span>最近用的提炼模型</span><small id="c-model-s"></small></div>
-    <div class="card"><b id="c-active">-</b><span>在用的记忆</span><small id="c-active-s"></small></div>
-    <div class="card"><b id="c-taboos">-</b><span>禁忌</span><small id="c-taboos-s"></small></div>
-  </div>
-  <h2>现在怎么在用</h2>
-  <div class="note" id="mode"></div>
-  <h2>攒着还没整理的</h2>
-  <div class="wrap"><table id="t-pending"></table></div>
-  <h2>最近一次注入的那段</h2>
-  <p class="sub">每个会话最近一次带进请求的那段（这一轮临时的，不进聊天记录）：只在内存、打码过，最多 20 个会话，重启就清空。</p>
-  <div class="wrap"><table id="t-inject"></table></div>
-  <h2>最近发生的</h2>
-  <ul class="log" id="log"></ul>
-</section>
-
-<section id="tab-mem" hidden>
-  <div class="toolbar">
-    <select id="f-status" aria-label="状态"></select>
-    <input id="f-q" type="search" placeholder="搜：正文、名字、完整 QQ 号 / 群号、人#编码、群#编码、#编号" aria-label="搜索">
-    <span id="f-n" class="muted"></span>
-    <span class="pager"><button type="button" id="pg-prev">上一页</button><span id="pg-at" class="muted"></span><button type="button" id="pg-next">下一页</button></span>
-  </div>
-  <p class="sub">在服务端搜全部记忆（每页 50 条，新记的在前）；填完整号码也搜得到，结果照样打码。「忘掉」「改字」都能找回：旧的留着标「已改 / 忘掉了」，状态选「已改 / 忘掉 / 淡出的」再点「找回」。</p>
-  <div class="wrap"><table id="t-facts"></table></div>
-</section>
-
-<section id="tab-taboo" hidden>
-  <p class="sub">他明说「别提 X / 别叫我 X」才记，在哪说的只在哪生效；他自己能 /记忆 删。面板里删掉是真删（每日备份里也删，找不回）：点「删掉」以后先确认一次。</p>
-  <div id="taboo-confirm"></div>
-  <div class="wrap"><table id="t-taboos"></table></div>
-  <p class="sub" id="taboo-more"></p>
-</section>
-
-<section id="tab-blocked" hidden>
-  <h2>今天拦下的</h2>
-  <div class="note" id="blocked-today"></div>
-  <h2>最近拦下的句子</h2>
-  <p class="sub">提炼时模型想记、卫生规则没让记的那几句：只存打码后的句子（不超过 60 字），7 天自动清、最多 50 条；只读。觉得拦错了：把这一句（已经打过码）贴到 GitHub 反馈里，我们去改规则（不在这里一条条放行）。</p>
-  <div class="wrap"><table id="t-samples"></table></div>
-</section>
-
-<section id="tab-doctor" hidden>
-  <div class="row"><h2 id="doc-head">体检</h2><button type="button" id="doc-re">重新检查</button></div>
-  <p class="sub" id="doc-sub">只读：不调模型、不连外网、不改任何设置。</p>
-  <div class="wrap"><table id="t-doctor"></table></div>
-</section>
-
-<section id="tab-spend" hidden>
-  <p class="lead" id="sp-head"></p>
-  <div class="wrap"><table id="t-spend"></table></div>
-  <ul class="plain" id="sp-after"></ul>
-  <p class="sub" id="sp-note"></p>
-  <h2>去哪改</h2>
-  <ul class="plain sub" id="sp-where"></ul>
-  <h2>最近 30 天（调过的日子）</h2>
-  <div class="wrap"><table id="t-days"></table></div>
-</section>
-
-<section id="tab-faq" hidden>
-  <p class="sub">症状 → 先看什么 → 改哪项（跟 README「常见问题」是同一份）。面板不改配置，只写去哪改；写着「先打开「显示高级项」」的，在本插件配置最上面打开「显示高级项」才看得到。</p>
-  <div class="wrap"><table id="t-faq"></table></div>
-</section>
-
-<footer class="foot">
-  <span>说明：<a id="l-readme" href="https://github.com/Vegra85/astrbot_plugin_fatfish_memhyg#readme" target="_blank" rel="noopener noreferrer">README</a></span>
-  <span>反馈：<a id="l-issues" href="https://github.com/Vegra85/astrbot_plugin_fatfish_memhyg/issues" target="_blank" rel="noopener noreferrer">GitHub issues</a>（贴日志、截图前先关「显示完整号码」）</span>
-  <span id="foot-note">号码和群名默认打码；面板只给 AstrBot 管理员看</span>
-</footer>
-
+<script src="fishkit_panel.js"></script>
 <script>
 (function () {
   "use strict";
-  // 插件页在 AstrBot 的 sandbox iframe 里：不用浏览器存储（开关、筛选、停在哪个标签都不记：刷新就回到「总览」、完整号码就关）
-  const POLL_MS = 15000;          // 15 秒一刷（标签页不在前台就停；正在改字、等确认删除的时候也不刷）
-  const FULL_MS = 5 * 60 * 1000;  // 「显示完整号码」5 分钟后自动关
-  const BRIDGE_MS = 5000;         // 等 AstrBot 的桥最多 5 秒
-  const SIDE_MS = 60000;          // 体检 / 花费页开着时 60 秒刷一次（后端体检本来就缓存 60 秒）
-  const SEARCH_MS = 400;          // 搜索框停手多久再去服务端搜
-  const TABS = ["home", "mem", "taboo", "blocked", "doctor", "spend", "faq"];
-  const NOEX = { lm: "LivingMemory 在记：本插件不提炼", yield: "给别的长期记忆插件让路：不提炼", off: "总开关关着", no_extract: "每天最多 0 次：不提炼" };
-  const $ = (id) => document.getElementById(id);
-  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
-  const msg = (e) => (e && e.message ? e.message : String(e));
+  // 鱼力max · 记忆卫生的面板：顶栏、状态块、体检明细（每一条带「去改」）、「这一阵」、花了多少、页脚、轮询、确认框这些都在共用的
+  // fishkit_panel.js 里（统一做法十.2、十一），这里只画本插件自己的：「最有用的那一块」= 搜某个人记了什么（唯一的搜索框：「记忆」页签用同一个词）；
+  // 两个折叠块（现在怎么在用、还没整理的聊天：每段带「这段别记」）；三个页签（记忆、禁忌、拦下的）；排查用（最近一次带给模型的那段、最近发生的）。
+  // 后端默认只给打码的（人#xxxx、阿*）；开了「显示完整号码」才在同一条里带 raw_*。按钮只带编号 / sid / ref，页面上不靠原号码干活。
+  // 插件页在沙箱 iframe 里：不用浏览器存储（搜的字、停在哪个页签都只在这一页里记，刷新就回默认）。
+  var SEARCH_MS = 400;   // 搜索框停手多久再去后端搜
+  var RECENT_N = 5;      // 没搜的时候列最近记下的几条
+  var Q = { q: "", data: null, seq: 0, at: 0, full: false, timer: null };   // 总览「搜某个人」：唯一的搜索框（「记忆」页签用同一个词）
+  var LIST = { status: "active", q: "", page: 1, data: null, seq: 0, at: 0, full: false };   // 「记忆」页签：状态、翻页
+  var ui = { edit: null };   // 正在改字的那一条：{ id, text, err }
+  // 清晰度写成人话（百分比、重要程度放进悬停提示）；已改 / 忘掉 / 淡出的照后端给的 state_name
+  var CL_NAME = { clear: "清楚", fuzzy: "有点模糊", faint: "快想不起来", pinned: "钉住（不会忘）" };
 
-  const S = {
-    api: null, st: null, tab: "home", full: false, fullEnd: 0, fullTimer: null, lastOk: 0, seq: 0,
-    list: { status: "active", q: "", page: 1, data: null, seq: 0, timer: null },
-    edit: null,     // 正在改字的那一条：{ id, text, err }
-    confirm: null,  // 等确认的删禁忌：{ sid, code, what, until }
-    doc: null, docAt: 0, spendAt: 0, noteTimer: null, statusReady: false,
-    openInj: new Set(),
-  };
-
-  // ───────── 小工具 ─────────
-  function showErr(text) {
-    $("err").hidden = !text;
-    $("err").textContent = text || "";
-  }
-  function showNote(text) {
-    clearTimeout(S.noteTimer);
-    $("note").hidden = !text;
-    $("note").textContent = text || "";
-    if (text) S.noteTimer = setTimeout(() => showNote(""), 8000);
-  }
-  function ago(t) {
-    if (!t) return "";
-    const s = Math.max(0, Math.floor(Date.now() / 1000 - Number(t)));
-    if (s < 60) return s + " 秒前";
-    if (s < 3600) return Math.floor(s / 60) + " 分钟前";
-    if (s < 86400) return Math.floor(s / 3600) + " 小时前";
-    return Math.floor(s / 86400) + " 天前";
-  }
-  function agoMs(ms) {
-    const s = Math.max(0, Math.floor(ms / 1000));
-    return s < 60 ? s + " 秒前更新" : Math.floor(s / 60) + " 分钟前更新";
-  }
-  function mmss(ms) {
-    const s = Math.max(0, Math.ceil(ms / 1000));
-    return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
-  }
-  function num(x) {
-    // 数写给人看：1 万以上写「1.2万」（页面上不出现 5 位以上的长数字）
-    const v = Number(x) || 0;
-    if (Math.abs(v) >= 1e8) return (v / 1e8).toFixed(1).replace(/\.0$/, "") + "亿";
-    if (Math.abs(v) >= 1e4) return (v / 1e4).toFixed(1).replace(/\.0$/, "") + "万";
-    return String(Math.round(v));
-  }
-  const days = (x) => (x == null ? "" : x < 1 ? "不到 1 天" : Math.round(x) + " 天");
-  function table(el, head, rows, empty) {
-    if (!rows.length) {
-      el.innerHTML = '<tbody><tr><td class="empty">' + esc(empty) + "</td></tr></tbody>";
-      return;
-    }
-    el.innerHTML = "<thead><tr>" + head.map((h) => "<th>" + esc(h) + "</th>").join("") + "</tr></thead><tbody>" + rows.join("") + "</tbody>";
-  }
+  function F() { return window.FishPanel; }
+  function esc(s) { return F().esc(s); }
+  function msgOf(e) { return e && e.message ? e.message : String(e || "出错了"); }
+  function days(x) { return x == null ? "" : x < 1 ? "不到 1 天" : Math.round(x) + " 天"; }
   function tag(cls, text, title) {
-    return '<span class="tag ' + esc(cls) + '"' + (title ? ' title="' + esc(title) + '"' : "") + ">" + esc(text) + "</span>";
+    return '<span class="mh-tag ' + esc(cls) + '"' + (title ? ' title="' + esc(title) + '"' : "") + ">" + esc(text) + "</span>";
   }
-  // 发给后端的操作按钮（data-op）；只改页面的按钮用 data-ui
-  function btn(op, data, label, title, cls) {
-    return '<button type="button" data-op="' + esc(op) + '"' + Object.keys(data).map((k) => " data-" + k + '="' + esc(data[k]) + '"').join("") +
-      (title ? ' title="' + esc(title) + '"' : "") + (cls ? ' class="' + esc(cls) + '"' : "") + ">" + esc(label) + "</button>";
-  }
-  function uiBtn(ui, data, label, title) {
-    return '<button type="button" data-ui="' + esc(ui) + '"' + Object.keys(data).map((k) => " data-" + k + '="' + esc(data[k]) + '"').join("") +
-      (title ? ' title="' + esc(title) + '"' : "") + ">" + esc(label) + "</button>";
-  }
+  function pick(x, k) { return F().full && x["raw_" + k] != null && x["raw_" + k] !== "" ? x["raw_" + k] : x[k]; }
   // 谁：后端默认只给首字名（阿*）和编码（人#xxxx）；开了「显示完整号码」才有 raw_name / raw_uid
   function person(x) {
-    if (S.full && x.raw_uid) return '<span class="raw">' + esc((x.raw_name ? x.raw_name + "（" : "") + x.raw_uid + (x.raw_name ? "）" : "")) + "</span>";
-    return esc(x.who || "") + (x.uid ? '<br><span class="muted">' + esc(x.uid) + "</span>" : "");
+    if (F().full && x.raw_uid) return '<span class="mh-raw">' + esc((x.raw_name ? x.raw_name + "（" : "") + x.raw_uid + (x.raw_name ? "）" : "")) + "</span>";
+    return esc(x.who || "") + (x.uid ? ' <span class="fp-muted fp-small">' + esc(x.uid) + "</span>" : "");
   }
-  function place(x) {
-    return S.full && x.raw_where ? '<span class="raw">' + esc(x.raw_where) + "</span>" : esc(x.where || "");
+  function place(x) { return F().full && x.raw_where ? '<span class="mh-raw">' + esc(x.raw_where) + "</span>" : esc(x.where || ""); }
+  function uiBtn(act, data, label, title) {   // 只改页面的按钮（改字、翻页、切到「记忆」页签）：本插件自己处理（onClick），不走 action
+    return '<button type="button" data-mh="' + esc(act) + '"' + Object.keys(data).map(function (k) { return " data-" + k + '="' + esc(data[k]) + '"'; }).join("") +
+      (title ? ' title="' + esc(title) + '"' : "") + ">" + esc(label) + "</button>";
   }
-  function pick(x, k) {
-    return S.full && x["raw_" + k] != null && x["raw_" + k] !== "" ? x["raw_" + k] : x[k];
-  }
-
-  // ───────── 总览 ─────────
-  function render(d) {
-    if (!d) return;
-    S.st = d;
-    $("t-name").textContent = d.name || "鱼力max · 记忆卫生";
-    $("t-ver").textContent = d.version ? "v" + d.version : "";
-    $("t-astr").textContent = "AstrBot " + (d.astrbot || "?");
-    $("t-sw").textContent = d.enabled ? "开" : "关";
-    $("t-sw").className = d.enabled ? "ok" : "warn";
-    $("t-mode").textContent = d.mode_name || "";
-    if (d.links) {
-      if (d.links.readme) $("l-readme").href = d.links.readme;
-      if (d.links.issues) $("l-issues").href = d.links.issues;
-    }
-    $("foot-note").textContent = d.footer || "号码和群名默认打码；面板只给 AstrBot 管理员看";
-    $("alerts").innerHTML = (d.alerts || []).map((a) => '<div class="alert ' + esc(a.level) + '">' + esc(a.text) + "</div>").join("");
-    renderDocbar(d.doctor);
-    renderCards(d);
-    renderMode(d);
-    renderPending(d);
-    renderInject(d.last_inject || []);
-    $("log").innerHTML = (d.events || []).map((e) => '<li><span class="muted">' + esc(ago(e.t)) + "</span> " + esc(e.text) + "</li>").join("") ||
-      '<li class="muted">还没有。</li>';
-    renderTaboos(d);
-    renderBlocked(d);
-    fillStatus(d.list_status || {});
-    if (!S.list.data && S.list.status === "active" && !S.list.q && S.list.page === 1) {
-      renderList(Object.assign({ rows: d.facts || [] }, d.facts_page || {}));
-    }
+  function toMem(label) {   // 「去『记忆』页签看」：带着同一个搜的词切过去（data-fp-tab 让外壳切页签）
+    return '<button type="button" class="link" data-mh="to-mem" data-fp-tab="mem">' + esc(label) + "</button>";
   }
 
-  function renderDocbar(b) {
-    const el = $("docbar");
-    if (!b) {
-      el.className = "docbar unknown";
-      el.textContent = "体检：读不到（看日志）";
-      return;
-    }
-    const top = (b.top || []).map((x) => x.title).filter(Boolean).join("；");
-    if (b.error) {
-      el.className = "docbar error";
-      el.textContent = b.error + " 项错误" + (b.warn ? "、" + b.warn + " 项警告" : "") + "：" + top + "（点开看）";
-    } else if (b.warn) {
-      el.className = "docbar warn";
-      el.textContent = b.warn + " 项警告：" + top + "（点开看）";
-    } else {
-      el.className = "docbar ok";
-      el.textContent = "体检全过" + (b.tip ? "（" + b.tip + " 项提示）" : "") + "（点开看明细）";
-    }
-  }
-
-  function renderCards(d) {
-    const c = d.cards || {};
-    const k = d.counts || {};
-    const ex = d.mode === "standalone";
-    $("c-calls").textContent = ex ? (c.calls || 0) + " / " + (c.cap || 0) : "—";
-    $("c-calls-s").textContent = ex ? "这一小时 " + (c.hour_used || 0) + " / " + (c.hourly_max || 0) + " · 今天还能整理 " + (c.left || 0) + " 次" : (NOEX[d.mode] || "");
-    $("c-tok").textContent = num(c.tokens);
-    $("c-tok-s").textContent = "输入 " + num(c.tok_in) + " · 命中缓存 " + num(c.tok_hit) + " · 输出 " + num(c.tok_out) +
-      (c.est ? "（含按字数估的）" : "") + (c.cost_usd ? " · 约 $" + Number(c.cost_usd).toFixed(4) : "");
-    $("c-blocked").textContent = c.blocked || 0;
-    $("c-blocked-s").textContent = (c.blocked_top || []).map((x) => x.name + " " + x.n).join("、") + (c.shadow ? "；对不上原话 " + c.shadow + " 条（只记不拦）" : "");
-    $("c-dropped").textContent = c.dropped || 0;
-    $("c-dropped-s").textContent = "攒满扔掉 " + (c.dropped_lines || 0) + " 句 · 两次没按格式回、放弃 " + (c.parse_gaveup || 0) + " 句";
-    $("c-model").textContent = c.model || "（还没调过）";
-    $("c-model-card").classList.toggle("warn", !!(ex && c.chat_model));
-    $("c-model-s").textContent = ex && c.chat_model ? "在用对话模型提炼（往往最贵）：建议在配置 → 提炼里选一个便宜、快、不开思考的" : "";
-    $("c-active").textContent = k.active || 0;
-    $("c-active-s").textContent = "清楚 " + (k.clear || 0) + " · 钉住 " + (k.pinned || 0) + " · 记得不太清 " + (k.fuzzy || 0) + " · 想不起来 " + (k.faint || 0) +
-      " · 记了 " + (k.people || 0) + " 个人";
-    $("c-taboos").textContent = k.taboos || 0;
-    $("c-taboos-s").textContent = "他明说「别提 / 别叫」才记";
-  }
-
-  function renderMode(d) {
-    const lm = d.lm || {};
-    const t = d.today || {};
-    const sp = d.spend || {};
-    const so = d.store || {};
-    const tz = d.tz || {};
-    const ok = (s) => '<span class="ok">' + esc(s) + "</span>";
-    const bad = (s) => '<span class="bad">' + esc(s) + "</span>";
-    const muted = (s) => '<span class="muted">' + esc(s) + "</span>";
-    let h = "";
-    if (d.mode === "off") {
-      h += "<p>" + bad("总开关关着：不记、不想起来（/记忆 指令照样能用）") + "</p>";
-    } else if (d.mode === "lm") {
-      h += "<p>当 <b>LivingMemory " + esc(lm.version) + "</b>" + (d.lm_tier_name ? "（" + esc(d.lm_tier_name) + "）" : "") +
-        " 的卫生层：本插件自己的提炼和想起事实暂停，禁忌、防冒充、/记忆 照常</p>";
-      h += "<p>写入前过滤：" + (lm.write ? ok("挂上了") : bad("没挂") + "（" + esc(lm.write_why) + "）") + "　召回后按遗忘曲线：" +
-        (lm.recall ? ok("开") : muted("不做（" + (lm.recall_why || "") + "）")) + "</p>";
-      const w = t.lm || {};
-      h += "<p>" + muted("今天洗了 " + (w.cleaned || 0) + " 次它的总结：拿掉判断 " + (w.dropped || 0) + " 句" + (w.hearsay ? "（其中转述 " + w.hearsay + " 句）" : "") +
-        "、洗掉号码 " + (w.qq || 0) + " 处、去掉密钥 / 证件号 " + (w.secret || 0) + " 处、日期改写 " + (w.dates || 0) + " 处" +
-        (w.profile_dropped ? "、用户档案的更新拦下 " + w.profile_dropped + " 条" : "") + (w.taboo_hidden ? "、按禁忌拿掉 " + w.taboo_hidden + " 条" : "") +
-        (lm.errors ? "；出错 " + lm.errors + " 次（都按它原样写了）" : "")) + "</p>";
-    } else if (d.mode === "yield") {
-      h += "<p>给别的长期记忆插件让路（" + esc((lm.others || []).map((o) => o.name).join("、")) + "）：本插件不提炼、不注入记得的事实，只留禁忌、防冒充和 /记忆 自助；它停用 / 卸载以后自动恢复</p>";
-    } else {
-      h += "<p>" + (d.mode === "no_extract" ? bad("提炼关着（每天最多 0 次）：只想起以前记的，不新记") : "单独用：自己记、自己想起来") +
-        (lm.installed && lm.mode === "ignore" ? muted("（装着 LivingMemory，设成了「不管它」）") : lm.found === false && lm.why && lm.why !== "没装" ? muted("（LivingMemory：" + lm.why + "）") : "") + "</p>";
-      h += "<p>" + muted("今天记下 " + (t.added || 0) + " 条、又说了一遍 " + (t.repeat || 0) + "、改口 " + (t.superseded || 0) + "、洗掉号码 " + (t.qq || 0) +
-        " 处、日期改写 " + (t.dates || 0) + " 处" + (t.secret ? "、去掉密钥 / 证件号 " + t.secret + " 处" : "")) + "</p>";
-      if (sp.name) {
-        h += "<p>提炼模型：" + (sp.model ? esc(sp.model) : muted("还没调过")) +
-          (sp.chat_model ? ' <span class="warn">（在用对话模型，往往最贵：建议在配置 → 提炼里选一个便宜、快、不开思考的）</span>' : "") + "</p>";
-        const lf = sp.last_fail || {};
-        h += "<p>" + muted("今天失败 " + (sp.fail || 0) + " 次（不扣次数）" + (sp.parse_fail ? "、没按格式回 " + sp.parse_fail + " 次" : "") +
-          (lf.kind ? " · 最近一次失败：" + (lf.name || lf.kind) + "（" + ago(lf.t) + "）" : "")) + "</p>";
-        if (sp.breaker_open) h += "<p>" + bad("提炼模型连续失败 " + (sp.streak || 0) + " 次，先停一会儿（到点自动再试，失败不扣次数）") + "</p>";
-      }
-    }
-    if (so.health) h += "<p>" + bad("存档：" + so.health) + "</p>";
-    if (so.pending_health) h += "<p>" + bad("攒着的聊天：" + so.pending_health) + "</p>";
-    const bk = (so.backups || [])[0];
-    h += "<p>" + muted((bk ? "最近一次备份：" + bk.label : "还没有每日备份（第二天第一次写盘时做）") + " · 「明天」按" + (tz.label || "北京时间") + "换成日期") +
-      (tz.warn ? ' <span class="warn">' + esc(tz.warn) + "</span>" : "") + "</p>";
-    const hl = d.half_lives || {};
-    h += "<p>" + muted("半衰期（天）：" + [1, 2, 3, 4, 5].map((i) => i + " 级 " + (hl[i] == null ? "?" : hl[i])).join(" · ") +
-      (d.hold_future ? " · 还没到的事到那天之前不会淡" : "")) + "</p>";
-    $("mode").innerHTML = h;
-  }
-
-  function renderPending(d) {
-    table($("t-pending"), ["在哪", "攒了几轮", "几行", "什么时候整理"], (d.pending_rows || []).map((x) =>
-      "<tr><td>" + place(x) + "</td><td>" + esc(x.rounds) + "</td><td>" + esc(x.lines) + "</td><td>" + esc(x.text) +
-      (x.busy ? " " + tag("tip", "正在整理") : "") + "</td></tr>"),
-    d.mode === "standalone" ? "没有：都整理过了（或者还没人跟它说话）。" : "现在不攒（" + (d.mode_name || "") + "）。");
-  }
-
-  function renderInject(list) {
-    table($("t-inject"), ["在哪", "什么时候", "带了", "那段（打码过）"], list.map((x) => {
-      const k = String(x.where || "");
-      return "<tr><td>" + esc(x.where) + "</td><td>" + esc(ago(x.t)) + "</td><td>记得的事 " + esc(x.facts || 0) + " 条 · 说话的这个人 " + esc(x.card || 0) +
-        " 条 · 禁忌 " + esc(x.taboos || 0) + " 条" + (x.notes ? " · 核对 " + esc(x.notes) + " 条" : "") + '</td><td><details data-inj="' + esc(k) + '"' +
-        (S.openInj.has(k) ? " open" : "") + "><summary>看那段</summary><pre>" + esc(x.text) + "</pre></details></td></tr>";
-    }), "这次启动以后还没注入过（只在内存里，重启就清空）。");
-  }
-
-  // ───────── 禁忌 ─────────
-  function renderTaboos(d) {
-    const rows = (d.taboos || []).map((x) => {
-      const what = pick(x, "what");
-      return '<tr><td class="muted">#' + esc(x.sid) + "</td><td>" + person(x) + "</td><td>" + (x.kind === "叫" ? "别叫他「" + esc(what) + "」" : "别提「" + esc(what) + "」") +
-        "</td><td>" + place(x) + "</td><td>" + esc(ago(x.t)) + '</td><td class="ops">' + btn("del_taboo", { sid: x.sid }, "删掉", "真删：先确认一次", "danger") + "</td></tr>";
-    });
-    table($("t-taboos"), ["编号", "谁", "禁忌", "在哪说的（只在那儿生效）", "什么时候", ""], rows, "还没有。");
-    const total = d.taboos_total || 0;
-    $("taboo-more").textContent = total > (d.taboos || []).length ? "只列了最近的 " + (d.taboos || []).length + " 条（一共 " + total + " 条）。" : "";
-    renderConfirm();
-  }
-  function confirmLeft() {
-    return S.confirm ? "（还剩 " + Math.max(0, Math.ceil((S.confirm.until - Date.now()) / 1000)) + " 秒）" : "";
-  }
-  function renderConfirm() {
-    const c = S.confirm;
-    if (!c) {
-      $("taboo-confirm").innerHTML = "";
-      return;
-    }
-    $("taboo-confirm").innerHTML = '<div class="confirm">' + esc(c.what) + "<br>" +
-      btn("del_taboo", { sid: c.sid, confirm: c.code }, "确认删除", "", "danger") + uiBtn("confirm-cancel", {}, "取消") +
-      ' <span id="confirm-left">' + esc(confirmLeft()) + "</span></div>";
-  }
-
-  // ───────── 拦下的 ─────────
-  function renderBlocked(d) {
-    const t = d.today || {};
-    const bn = d.block_names || {};
-    const part = (o) => Object.keys(o || {}).filter((k) => o[k]).map((k) => esc(bn[k] || k) + " " + esc(o[k]));
-    const b = part(t.blocked);
-    const sh = part(t.shadow);
-    let h = "<p>" + (b.length ? b.join("、") : "今天还没拦下过") + "</p>";
-    if (sh.length) h += '<p class="muted">只记不拦（照样记下了，只是数一下）：' + sh.join("、") + "</p>";
-    if (d.mode === "lm") {
-      const w = t.lm || {};
-      h += '<p class="muted">装着 LivingMemory：它的总结里拿掉的只计数、不留样本 —— 今天拿掉判断 ' + esc(w.dropped || 0) + " 句" +
-        (w.profile_dropped ? "、用户档案的更新拦下 " + esc(w.profile_dropped) + " 条" : "") + "。</p>";
-    }
-    $("blocked-today").innerHTML = h;
-    table($("t-samples"), ["什么时候", "在哪", "为什么拦", "那句（打码过）"], (d.samples || []).map((x) =>
-      "<tr><td>" + esc(ago(x.t)) + "</td><td>" + place(x) + "</td><td>" + tag(x.why === "no_src" || x.why === "bot_only" ? "skip" : "warn", x.why_name || x.why) +
-      "</td><td>" + esc(x.text) + "</td></tr>"), "最近 7 天没拦下过。");
-  }
-
-  // ───────── 记忆（服务端分页搜索）─────────
-  function fillStatus(st) {
-    if (S.statusReady || !Object.keys(st).length) return;
-    S.statusReady = true;
-    $("f-status").innerHTML = Object.keys(st).map((k) => '<option value="' + esc(k) + '"' + (k === S.list.status ? " selected" : "") + ">" + esc(st[k]) + "</option>").join("");
-  }
-
-  function factRow(x) {
-    const editing = S.edit && S.edit.id === x.id;
-    const marks = [];
-    if (x.date) marks.push('<span class="muted">' + esc(x.date) + "</span>");
-    if (x.impostor) marks.push(tag("bad", "说话人名片像「" + pick(x, "impostor") + "」，不是本人"));
+  // ───── 一条记忆：标记、清晰度、操作 ─────
+  function marks(x) {
+    var m = [];
+    if (x.date) m.push('<span class="fp-muted">' + esc(x.date) + "</span>");
+    if (x.impostor) m.push(tag("bad", "说话人名片像「" + pick(x, "impostor") + "」，不是本人"));
     // 说的是谁（memhyg-C4）：本人说自己的不标；别人说的关于他的标出来
-    if (x.by_other) marks.push(tag("tip", "别人说的关于 " + pick(x, "about") + " 的"));
-    else if (x.about && x.about !== x.uid) marks.push(tag("tip", "说的是 " + pick(x, "about")));
-    if (x.disputed) marks.push(tag("warn", "他说过这条不对" + (x.disputed > 1 ? "（" + x.disputed + " 次）" : ""), x.react));
-    if (x.avoid) marks.push(tag("warn", "他不想提（问起才提）"));
-    if (x.recalled) marks.push(tag("skip", "原话撤回了"));
-    if (x.edited_ts) marks.push(tag("tip", "面板改过（" + ago(x.edited_ts) + "）"));
-    if (x.edited) marks.push(tag("skip", "面板改掉的旧文字"));
-    if ((x.replaces || []).length) marks.push('<span class="muted">取代了 ' + x.replaces.map((r) => "#" + esc(r.sid)).join("、") + "</span>");
-    if (x.replaced_by) marks.push('<span class="muted">' + (x.merged ? "并进了 #" + esc(x.replaced_by.sid) : "被 #" + esc(x.replaced_by.sid) + " 取代") + "</span>");
-    let cell = (S.full && x.raw_text != null ? '<span class="raw">' + esc(x.raw_text) + "</span>" : esc(x.text)) +
-      (marks.length ? '<div class="marks">' + marks.join(" ") + "</div>" : "");
+    if (x.by_other) m.push(tag("tip", "别人说的关于 " + pick(x, "about") + " 的"));
+    else if (x.about && x.about !== x.uid) m.push(tag("tip", "说的是 " + pick(x, "about")));
+    if (x.disputed) m.push(tag("warn", "他说过这条不对" + (x.disputed > 1 ? "（" + x.disputed + " 次）" : ""), x.react));
+    if (x.avoid) m.push(tag("warn", "他不想提（问起才提）"));
+    if (x.recalled) m.push(tag("skip", "原话撤回了"));
+    if (x.edited_ts) m.push(tag("tip", "面板改过（" + F().ago(x.edited_ts) + "）"));
+    if (x.edited) m.push(tag("skip", "面板改掉的旧文字"));
+    if ((x.replaces || []).length) m.push('<span class="fp-muted">取代了 ' + x.replaces.map(function (r) { return "#" + esc(r.sid); }).join("、") + "</span>");
+    if (x.replaced_by) m.push('<span class="fp-muted">' + (x.merged ? "并进了 #" : "被 #") + esc(x.replaced_by.sid) + (x.merged ? "" : " 取代") + "</span>");
+    return m.length ? '<div class="mh-marks">' + m.join(" ") + "</div>" : "";
+  }
+  function textCell(x) {
+    return (F().full && x.raw_text != null ? '<span class="mh-raw">' + esc(x.raw_text) + "</span>" : esc(x.text)) + marks(x);
+  }
+  function clarity(x) {
+    if (x.status !== "active") return tag(x.state, x.state_name);
+    var tip = "清晰度 " + (Number(x.clarity) || 0) + "%" + (x.lvl ? " · 重要程度 " + x.lvl + " 级" : " · 钉住的不会忘");
+    return tag(x.state, CL_NAME[x.state] || x.state_name, tip) + '<div class="mh-cbar" title="' + esc(tip) + '"><i style="width:' +
+      Math.max(2, Math.min(100, Number(x.clarity) || 0)) + '%"></i></div>';
+  }
+  function leftCell(x) {
+    if (x.status !== "active") return '<span class="fp-muted">' + esc(x.why || "") + "</span>";
+    if (x.state === "pinned") return "不会忘";
+    return (x.hold ? esc(x.hold) + " · " : "") + (x.to_fuzzy > 0 ? days(x.to_fuzzy) + "后有点模糊 · " : "") +
+      (x.to_faint > 0 ? "约 " + days(x.to_faint) + "后快想不起来" : "已经快想不起来了");
+  }
+  function ops(x, P, withEdit) {
+    if (x.status !== "active") {
+      return P.btn("找回", { op: "restore", id: x.id }, { cls: "mini" });
+    }
+    return (x.state === "pinned" ? P.btn("取消钉住", { op: "unpin", id: x.id }, { cls: "mini" }) : P.btn("钉住", { op: "pin", id: x.id }, { cls: "mini" })) +
+      (withEdit && !(ui.edit && ui.edit.id === x.id) ? uiBtn("edit-open", { id: x.id }, "改字", "改错字、改说法；旧文字留着标「已改」，能找回") : "") +
+      P.btn("忘掉", { op: "forget", id: x.id }, { cls: "mini" });
+  }
+
+  // ───── 「最有用的那一块」：搜某个人记了什么（唯一的搜索框）─────
+  function modeNote(st) {
+    if (st.mode === "lm") return "现在是 LivingMemory 在记：本插件只当它的卫生层（它写进库之前洗一道），自己不另外记；下面是以前记的。";
+    if (st.mode === "yield") return "装着别的长期记忆插件，「装了别的长期记忆插件时」设成了「只留禁忌、防冒充、自助」：停用了本插件跟它重叠的那块，不另外记，只留禁忌、防冒充和 /记忆 指令。";
+    if (st.mode === "off") return "「开启 鱼力max · 记忆卫生」关着：不记、不想起来（/记忆 指令照样能用）。";
+    if (st.mode === "no_extract") return "整理记忆关着（「每天最多整理几次（花费上限）」填了 0）：只想起以前记的，不新记。";
+    return "";
+  }
+  function findTable(rows, P) {   // 第一屏：不放编号（「记忆」页签的详情里有）
+    return P.table(["记的事", "谁说的", "在哪", "清晰度", ""], rows.map(function (x) {
+      return [{ html: textCell(x) }, { html: person(x) }, { html: place(x) }, { html: clarity(x) }, { html: ops(x, P, false) }];
+    }));
+  }
+  function loadFind(P, el) {
+    var my = ++Q.seq, p = { status: "active", q: Q.q, page: 1 };
+    if (P.full) p.full = 1;
+    P.api.apiGet("list", p).then(function (d) {
+      if (my !== Q.seq) return;
+      Q.data = d; Q.at = Date.now(); Q.full = !!P.full;
+      drawFind(el, P.st, P);
+    }).catch(function (e) { if (my === Q.seq) P.oops("搜不了：", e); });
+  }
+  function drawFind(el, st, P) {
+    var box = el.querySelector(".mh-res");
+    if (!box) return;
+    var note = modeNote(st || {});
+    var h = note ? '<div class="fp-small fp-muted mh-p">' + esc(note) + "</div>" : "";
+    if (Q.q) {
+      var d = Q.data;
+      if (!d) { box.innerHTML = h + '<div class="fp-empty">正在搜……</div>'; return; }
+      var rows = d.rows || [];
+      h += rows.length ? findTable(rows, P) : '<div class="fp-empty">没搜到在用的记忆（已改、忘掉的在「记忆」页签里选状态看）。</div>';
+      h += '<div class="fp-small mh-p">' + toMem("全部 " + (d.total || rows.length) + " 条、已改 / 忘掉的 → 去「记忆」页签看（带着「" + Q.q + "」）") + "</div>";
+      box.innerHTML = h;
+      return;
+    }
+    var recent = ((st && st.facts) || []).slice(0, RECENT_N);
+    if (!recent.length) {
+      box.innerHTML = h + '<div class="fp-empty">还没记下什么：跟它聊满几轮才整理一次（群友发 /记忆 我的 能看到还差几轮）。</div>';
+      return;
+    }
+    var total = ((st.counts || {}).active) || 0;
+    box.innerHTML = h + '<div class="fp-small fp-muted mh-p">最近记下的 ' + recent.length + " 条（搜名字看某个人的）：</div>" + findTable(recent, P) +
+      '<div class="fp-small mh-p">' + toMem("全部在用的 " + total + " 条 → 去「记忆」页签看") + "</div>";
+  }
+  function renderMain(el, st, P) {
+    if (P.once(el, '<div class="mh-bar"><input type="search" class="mh-q" placeholder="搜某个人：名字、人#编码、完整 QQ 号；也能搜关键词、#编号、群#编码" ' +
+      'aria-label="搜某个人记了什么" autocomplete="off"></div><div class="mh-res"></div>')) {
+      el.querySelector(".mh-q").addEventListener("input", function (ev) {
+        clearTimeout(Q.timer);
+        Q.timer = setTimeout(function () {
+          Q.q = String(ev.target.value || "").trim();
+          Q.data = null;
+          LIST.data = null; LIST.page = 1; ui.edit = null;   // 「记忆」页签用同一个词：换了词就从第一页重读
+          if (Q.q) loadFind(F(), el); else drawFind(el, F().st, F());
+        }, SEARCH_MS);
+      });
+    }
+    if (Q.q && (!Q.data || Q.full !== !!P.full || !Q.at)) loadFind(P, el);
+    drawFind(el, st, P);
+  }
+
+  // ───── 折叠块：现在怎么在用 ─────
+  function renderMode(el, st, P) {
+    var lm = st.lm || {}, t = st.today || {}, sp = st.spend || {}, so = st.store || {}, tz = st.tz || {}, wh = st.where || {};
+    var muted = function (s) { return '<span class="fp-muted">' + esc(s) + "</span>"; };
+    var h = "";
+    if (st.mode === "off") {
+      h += '<p class="mh-p">「开启 鱼力max · 记忆卫生」关着：不记、不想起来（/记忆 指令照样能用）。要打开：最上面「体检明细」里那一条能直接打开，' +
+        "或者" + esc(wh.enabled || "") + "。</p>";
+    } else if (st.mode === "lm") {
+      h += '<p class="mh-p">当 <b>LivingMemory ' + esc(lm.version) + "</b>" + (st.lm_tier_name ? "（" + esc(st.lm_tier_name) + "）" : "") +
+        " 的卫生层：本插件自己整理记忆、想起事实先停着，禁忌、防冒充、/记忆 照常。</p>";
+      h += '<p class="mh-p">写入前过滤：' + (lm.write ? "挂上了" : "没挂（" + esc(lm.write_why) + "）") + "　召回后按遗忘曲线：" +
+        (lm.recall ? "开" : muted("不做（" + (lm.recall_why || "") + "）")) + "</p>";
+      var w = t.lm || {};
+      h += '<p class="mh-p">' + muted("今天洗了 " + (w.cleaned || 0) + " 次它的总结：拿掉判断 " + (w.dropped || 0) + " 句、洗掉号码 " + (w.qq || 0) +
+        " 处、日期改写 " + (w.dates || 0) + " 处" + (w.profile_dropped ? "、用户档案的更新拦下 " + w.profile_dropped + " 条" : "") +
+        (w.taboo_hidden ? "、按禁忌拿掉 " + w.taboo_hidden + " 条" : "")) + "</p>";
+    } else if (st.mode === "yield") {
+      h += '<p class="mh-p">装着别的长期记忆插件（' + esc((lm.others || []).map(function (o) { return o.name; }).join("、")) +
+        "），「装了别的长期记忆插件时」设成了「只留禁忌、防冒充、自助」：本插件不整理记忆、不把记得的事带给模型，只留禁忌、防冒充和 /记忆 指令；" +
+        "它停用 / 卸载以后自动恢复。</p>";
+    } else {
+      h += '<p class="mh-p">' + (st.mode === "no_extract" ? "整理记忆关着（「每天最多整理几次（花费上限）」填了 0）：只想起以前记的，不新记。" +
+        "要打开：最上面「体检明细」里那一条能直接改，或者" + esc(wh.daily_max || "") + "。" : "自己记、自己想起来（没装别的记忆插件）。") + "</p>";
+      h += '<p class="mh-p">' + muted("今天记下 " + (t.added || 0) + " 条、又说了一遍 " + (t.repeat || 0) + "、改口 " + (t.superseded || 0) +
+        "、洗掉号码 " + (t.qq || 0) + " 处、日期改写 " + (t.dates || 0) + " 处" + (t.secret ? "、去掉密钥 / 证件号 " + t.secret + " 处" : "")) + "</p>";
+      h += '<p class="mh-p">整理记忆用的模型：' + (sp.model ? esc(sp.model) : muted("还没调过")) +
+        (sp.chat_model ? muted("（是对话模型，往往最贵：最上面「体检明细」里那一条能直接换一个便宜的，或者" + (wh.model || "去插件配置里选") + "）") : "") + "</p>";
+      var k = st.cards || {};
+      if (k.dropped_lines || k.parse_gaveup) {
+        h += '<p class="mh-p">' + muted("今天攒满扔掉 " + (k.dropped_lines || 0) + " 句（每个会话最多攒 80 行）· 模型两次没按格式回、放弃 " +
+          (k.parse_gaveup || 0) + " 句") + "</p>";
+      }
+    }
+    var bk = (so.backups || [])[0];
+    h += '<p class="mh-p">' + muted((bk ? "最近一次备份：" + bk.label : "还没有每日备份（第二天第一次写盘时做）") + " · 「明天」按" + (tz.label || "北京时间") + "换成日期") + "</p>";
+    el.innerHTML = h;
+  }
+
+  // ───── 折叠块：还没整理的聊天（每段带「这段别记」：不可逆，后端先回预览 + 确认码，外壳问一句再带码调一次）─────
+  function renderPending(el, st, P) {
+    el.innerHTML = P.help("每个会话攒着、还没交给模型整理的聊天（只有轮数和系统的话，没有原话）。「这段别记」：这一段扔掉、不拿去整理（扔了找不回，先问一次）；" +
+      "要让它这阵子都别记，用最上面「这一阵」的「先别记」。", { key: "_pend_help" }) +
+      P.table(["在哪", "几轮", "什么时候整理", ""], (st.pending_rows || []).map(function (x) {
+        var b = x.busy ? P.btn("这段别记", null, { cls: "mini", why: "这一段正在整理（调着模型），扔不了：等它整理完" }) :
+          P.btn("这段别记", { op: "drop_pending", ref: x.ref }, { cls: "danger mini" });
+        return [{ html: place(x) }, x.rounds, { html: esc(x.text) + (x.busy ? " " + tag("tip", "正在整理") : "") }, { html: b }];
+      }), { empty: st.mode === "standalone" ? "没有：都整理过了（或者还没人跟它说话）。" : "现在不攒（" + (st.mode_name || "") + "）。" });
+  }
+
+  // ───── 页签：记忆（全部，按状态、翻页；搜的词跟总览同一个；能钉住、忘掉、找回、改字）─────
+  function memRow(x, P) {
+    var editing = ui.edit && ui.edit.id === x.id;
+    var cell = textCell(x);
     if (editing) {
-      cell = '<div class="editbox"><textarea id="edit-text" rows="2" maxlength="200">' + esc(S.edit.text) + "</textarea>" +
-        '<p class="sub">改完要过一遍卫生规则（像推断、转述、玩笑、像指令的会被拦下，不改）；旧文字留着标「已改」，点「找回」能换回来。</p>' +
-        (S.edit.err ? '<p class="bad">' + esc(S.edit.err) + "</p>" : "") +
-        uiBtn("edit-save", { id: x.id }, "保存") + uiBtn("edit-cancel", {}, "取消") + "</div>";
+      cell = '<div class="mh-edit"><textarea class="mh-et" rows="2" maxlength="200">' + esc(ui.edit.text) + "</textarea>" +
+        '<div class="fp-small fp-muted">改完要过一遍卫生规则（像推断、转述、玩笑、像指令的会被拦下，不改）；旧文字留着标「已改」，点「找回」能换回来。</div>' +
+        (ui.edit.err ? '<div class="fp-err">' + esc(ui.edit.err) + "</div>" : "") +
+        uiBtn("edit-save", { id: x.id }, "保存") + uiBtn("edit-cancel", {}, "算了") + "</div>";
     }
-    const ops = x.status === "active"
-      ? (x.state === "pinned" ? btn("unpin", { id: x.id }, "取消钉住") : btn("pin", { id: x.id }, "钉住", "不会忘")) +
-        (editing ? "" : uiBtn("edit-open", { id: x.id }, "改字", S.full ? "改错字、改说法；旧文字留着标「已改」" : "要先打开「显示完整号码」：在原文上改（打过码的字不能拿来改）")) +
-        btn("forget", { id: x.id }, "忘掉", "不再想起；能找回")
-      : btn("restore", { id: x.id }, "找回", "拿回来、从现在开始重新算；是「已改」的旧说法就跟取代它的那条交换");
-    const left = x.status !== "active" ? '<span class="muted">' + esc(x.why || "") + "</span>"
-      : x.state === "pinned" ? "不会忘"
-        : (x.hold ? esc(x.hold) + " · " : "") + (x.to_fuzzy > 0 ? days(x.to_fuzzy) + "后模糊 · " : "") + (x.to_faint > 0 ? "约 " + days(x.to_faint) + "后想不起来" : "已经想不起来了");
-    const clar = tag(x.state, x.state_name) + (x.status === "active"
-      ? '<div class="bar"><i style="width:' + Math.max(2, Math.min(100, Number(x.clarity) || 0)) + '%"></i></div><span class="muted">' + esc(x.clarity) + "% · " +
-        (x.lvl ? esc(x.lvl) + " 级" : "钉住") + "</span>" : "");
-    return '<tr><td class="muted">#' + esc(x.sid) + "</td><td>" + cell + "</td><td>" + person(x) + "</td><td>" + place(x) + "</td><td>" + clar + "</td><td>" + left +
-      "</td><td>" + esc(ago(x.said)) + '</td><td class="ops">' + ops + "</td></tr>";
+    return [{ html: cell }, { html: person(x) }, { html: clarity(x) }, { html: ops(x, P, true) }];
+  }
+  function memMore(x) {   // 「详情 ▸」：编号、在哪、还能记清多久、什么时候说的
+    return '<div class="mh-kv fp-small">编号 #' + esc(x.sid) + " · 在哪：" + place(x) + " · 说的时候：" + esc(F().ago(x.said)) + "</div>" +
+      '<div class="mh-kv fp-small">还能记清：' + leftCell(x) + "</div>";
+  }
+  function loadList(P, el) {
+    var my = ++LIST.seq, p = { status: LIST.status, q: Q.q, page: LIST.page };
+    if (P.full) p.full = 1;
+    P.api.apiGet("list", p).then(function (d) {
+      if (my !== LIST.seq) return;
+      LIST.data = d; LIST.q = Q.q; LIST.page = d.page || 1; LIST.at = Date.now(); LIST.full = !!P.full;
+      drawList(el, P);
+    }).catch(function (e) { if (my === LIST.seq) P.oops("读不到记忆：", e); });
+  }
+  function drawList(el, P) {
+    var d = LIST.data, box = el && el.querySelector(".mh-list");
+    if (!box) return;
+    var ql = el.querySelector(".mh-qline");
+    ql.innerHTML = Q.q ? "搜「" + esc(Q.q) + "」的结果（在「总览」最上面的搜索框里改）" + uiBtn("clear-q", {}, "清掉，看全部") :
+      '<span class="fp-muted">列出全部（要搜某个人：在「总览」最上面的搜索框里打字）</span>';
+    if (!d) { box.innerHTML = '<div class="fp-empty">正在读……</div>'; return; }
+    var pg = d.page || 1, pages = d.pages || 1, rows = d.rows || [];
+    el.querySelector(".mh-n").textContent = (d.total == null ? rows.length : d.total) + " 条";
+    el.querySelector(".mh-at").textContent = "第 " + pg + " / " + pages + " 页";
+    el.querySelector('[data-mh="prev"]').disabled = pg <= 1;
+    el.querySelector('[data-mh="next"]').disabled = pg >= pages;
+    box.innerHTML = P.table(["记的事", "谁说的", "清晰度", ""], rows.map(function (x) { return memRow(x, P); }),
+      { empty: Q.q ? "没搜到。" : "还没有。", more: function (i) { return memMore(rows[i]); }, moreKey: "mem:" + LIST.status + ":" + pg });
+    var ta = box.querySelector(".mh-et");
+    if (ta && ui.edit) {
+      ta.addEventListener("input", function () { if (ui.edit) ui.edit.text = ta.value; });
+      if (ui.edit.focus) { ui.edit.focus = false; ta.focus(); }   // 只在刚点「改字」、保存没成的时候把光标放进去（轮询重画不抢焦点）
+    }
+  }
+  function renderMem(el, st, P) {
+    if (P.once(el, P.help("在后台搜全部记忆（每页 50 条，新记的在前），结果照样打码；搜的词跟「总览」那个搜索框是同一个。" +
+      "面板的「忘掉」跟群主、群管理员发 /记忆 删 一样：不再想起、能找回（状态选「已改 / 忘掉 / 淡出的」再点「找回」）；" +
+      "群友自己发 /记忆 删 删他自己的、AstrBot 管理员在私聊里删别人的是真删，找不回。「改字」：旧文字留着标「已改」，点「找回」能换回来。", { key: "_mem_help" }) +
+      '<div class="mh-bar"><select class="mh-st" aria-label="状态"></select><span class="mh-qline fp-small"></span>' +
+      '<span class="mh-n fp-muted fp-small"></span><span class="mh-pager">' + uiBtn("prev", {}, "上一页") + '<span class="mh-at fp-muted fp-small"></span>' +
+      uiBtn("next", {}, "下一页") + "</span></div>" + '<div class="mh-list"></div>')) {
+      var sel = el.querySelector(".mh-st"), ls = st.list_status || {};
+      sel.innerHTML = Object.keys(ls).map(function (k) { return '<option value="' + esc(k) + '"' + (k === LIST.status ? " selected" : "") + ">" + esc(ls[k]) + "</option>"; }).join("");
+      sel.addEventListener("change", function () { LIST.status = sel.value; LIST.page = 1; ui.edit = null; LIST.data = null; loadList(F(), el); });
+    }
+    var sel2 = el.querySelector(".mh-st");
+    if (sel2 && sel2.value !== LIST.status) sel2.value = LIST.status;
+    // 正在改字：不重读（免得那一行被换掉）；搜的词在总览换了、开关「显示完整号码」变了：重读
+    if (!ui.edit && (!LIST.data || LIST.q !== Q.q || LIST.full !== !!P.full || !LIST.at)) loadList(P, el);
+    drawList(el, P);
   }
 
-  function renderList(d) {
-    if (!d) return;
-    S.list.data = d;
-    table($("t-facts"), ["编号", "记的事", "谁说的", "在哪", "清晰度", "还能记清", "说的时候", ""], (d.rows || []).map(factRow),
-      S.list.q ? "没搜到。" : "还没有。");
-    const pg = d.page || 1;
-    const pages = d.pages || 1;
-    $("f-n").textContent = (d.total == null ? (d.rows || []).length : d.total) + " 条" + (d.q ? "（搜「" + d.q + "」）" : "");
-    $("pg-at").textContent = "第 " + pg + " / " + pages + " 页";
-    $("pg-prev").disabled = pg <= 1;
-    $("pg-next").disabled = pg >= pages;
-    if (S.edit) {
-      const ta = $("edit-text");
-      if (ta) {
-        ta.addEventListener("input", () => { if (S.edit) S.edit.text = ta.value; });
-        if (document.activeElement !== ta) ta.focus();
-      }
-    }
-  }
-
-  async function loadList() {
-    if (!S.api) return;
-    const my = ++S.list.seq;
-    const p = { status: S.list.status, q: S.list.q, page: S.list.page };
-    if (S.full) p.full = 1;
-    try {
-      const d = await S.api.apiGet("list", p);
-      if (my !== S.list.seq) return; // 有更新的请求：这次的不要
-      S.list.page = d.page || 1;
-      renderList(d);
-      showErr("");
-    } catch (e) {
-      if (my === S.list.seq) showErr("读不到记忆：" + msg(e));
-    }
-  }
-
-  // ───────── 体检 / 哪里不对 ─────────
-  const ST = { error: ["错误", "error"], warn: ["警告", "warn"], ok: ["正常", "ok"], skip: ["查不了", "skip"] };
-  function rank(x) {
-    // 错误 → 警告 → 查不了 → 正常（正常里的「提示」排前面）
-    if (x.status === "error") return 0;
-    if (x.status === "warn") return 1;
-    if (x.status === "skip") return 2;
-    if (x.status === "ok" && x.tip) return 3;
-    return 4;
-  }
-  function renderDoctor(d) {
-    if (!d) return;
-    S.doc = d;
-    const items = (d.items || []).map((x, i) => [x, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map((p) => p[0]);
-    const c = d.summary || {};
-    $("doc-head").textContent = (d.name || "鱼力max · 记忆卫生") + " " + (d.version || "") + " 体检（AstrBot " + (d.astrbot || "?") + "）";
-    $("doc-sub").textContent = (c.error || 0) + " 项错误、" + (c.warn || 0) + " 项警告、" + (c.skip || 0) + " 项查不了、" + (c.ok || 0) + " 项正常" +
-      (c.tip ? "（其中 " + c.tip + " 项提示）" : "") + " · 只读：不调模型、不连外网、不改任何设置 · 结果缓存 60 秒";
-    table($("t-doctor"), ["状态", "标题", "现在怎样", "影响", "怎么改", "去哪改"], items.map((x) => {
-      const s = x.status === "ok" && x.tip ? ["提示", "tip"] : (ST[x.status] || ["?", "skip"]);
-      return "<tr><td>" + tag(s[1], s[0]) + "</td><td>" + esc(x.title) + (x.group ? '<br><span class="muted">' + esc(x.group) + "</span>" : "") +
-        "</td><td>" + esc(x.now) + "</td><td>" + esc(x.why) + "</td><td>" + esc(x.fix) + "</td><td>" + esc(x.where) + "</td></tr>";
-    }), "没有检查项。");
-    renderFaq(d.faq || []);
-  }
-  function renderFaq(rows) {
-    table($("t-faq"), ["症状", "先看什么", "改哪项"], rows.map((e) => "<tr><td><b>" + esc(e.symptom) + "</b></td><td>" + esc(e.look) +
-      '</td><td><ul class="plain">' + (e.fix || []).map((x) => "<li>" + (x.where ? esc(x.where) + " → " : "") + esc(x.how) + "</li>").join("") + "</ul></td></tr>"),
-    "没有。");
-  }
-  async function loadDoctor() {
-    if (!S.api) return;
-    try {
-      const d = await S.api.apiGet("doctor", {});
-      S.docAt = Date.now();
-      renderDoctor(d || {});
-      showErr("");
-    } catch (e) {
-      showErr("读不到体检：" + msg(e));
-    }
-  }
-
-  // ───────── 花费 ─────────
-  function renderSpend(s) {
-    $("sp-head").textContent = s.head || "";
-    table($("t-spend"), s.cols || ["用途", "用哪个模型", "今天次数 / 上限", "今天 token（输入 / 命中缓存 / 输出）", "估算花费", "7 天", "30 天", "失败 / 熔断"],
-      (s.rows || []).map((r) => "<tr" + (r.free ? ' class="free"' : "") + "><td>" + esc(r.use) + "</td><td" +
-        (r.chat_model ? ' class="warncell" title="在用对话模型提炼（往往最贵），建议选个便宜的"' : "") + ">" + esc(r.model) + "</td><td>" + esc(r.today) + "</td><td>" +
-        esc(r.tokens) + "</td><td>" + esc(r.usd) + "</td><td>" + esc(r.d7) + "</td><td>" + esc(r.d30) + "</td><td>" + esc(r.fail) + "</td></tr>"),
-      "还没有数据。");
-    $("sp-after").innerHTML = (s.rows || []).map((r) => "<li><b>" + esc(r.use) + "</b>：" + esc(r.after) + "</li>").join("");
-    $("sp-note").textContent = s.note || "";
-    $("sp-where").innerHTML = (s.where || []).map((w) => "<li>" + esc(w.what) + "：" + esc(w.where) + "</li>").join("");
-    table($("t-days"), ["哪天", "提炼几次", "token", "失败"], (s.days || []).map((x) => "<tr><td>" + esc(x.day) + "</td><td>" + esc(x.calls) + "</td><td>" +
-      esc(num(x.tokens)) + "</td><td>" + esc(x.fail) + "</td></tr>"), "最近 30 天还没调过。");
-  }
-  async function loadSpend() {
-    if (!S.api) return;
-    try {
-      const d = await S.api.apiGet("spend", {});
-      S.spendAt = Date.now();
-      renderSpend(d || {});
-      showErr("");
-    } catch (e) {
-      showErr("读不到花费：" + msg(e));
-    }
-  }
-
-  // ───────── 取数、轮询 ─────────
-  async function load() {
-    if (!S.api || document.visibilityState === "hidden") return;
-    const my = ++S.seq;
-    const wantFull = S.full;
-    try {
-      const d = await S.api.apiGet("state", wantFull ? { full: 1 } : {});
-      if (my !== S.seq || wantFull !== S.full) return; // 中间开关动过、或者有更新的请求：这次的不要
-      S.lastOk = Date.now();
-      render(d);
-      showErr("");
-    } catch (e) {
-      if (my === S.seq) showErr("读不到插件状态：" + msg(e));
-    }
-  }
-  function busy() {
-    return !!(S.edit || S.confirm);
-  }
-  function side() {
-    if ((S.tab === "doctor" || S.tab === "faq") && Date.now() - S.docAt > SIDE_MS) loadDoctor();
-    if (S.tab === "spend" && Date.now() - S.spendAt > SIDE_MS) loadSpend();
-  }
-  function tick() {
-    if (document.visibilityState === "hidden" || busy()) return; // 不在前台、正在改字 / 等确认：不刷（回到前台马上刷一次）
-    load();
-    if (S.tab === "mem") loadList();
-    side();
-  }
-  function show(name) {
-    if (TABS.indexOf(name) < 0) return;
-    S.tab = name;
-    document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
-    TABS.forEach((n) => { $("tab-" + n).hidden = n !== name; });
-    if (name === "mem") loadList();
-    if (name === "spend") loadSpend();
-    if (name === "doctor" || name === "faq") {
-      if (S.doc) renderDoctor(S.doc);
-      if (!S.doc || Date.now() - S.docAt > SIDE_MS) loadDoctor();
-    }
-  }
-
-  // 「显示完整号码」：默认关、不存；打开时顶上黄条，5 分钟后自动关；后端收到 full=1 记一条日志（不带号码）
-  function setFull(on) {
-    S.full = !!on;
-    $("full").checked = S.full;
-    clearTimeout(S.fullTimer);
-    S.fullTimer = null;
-    if (!S.full && S.edit) { // 关了：输入框里是原文（有名字、号码），收起来（没保存）
-      S.edit = null;
-      showNote("「显示完整号码」关了：改字的输入框收起来了（没保存）。");
-    }
-    if (S.full) {
-      S.fullEnd = Date.now() + FULL_MS;
-      S.fullTimer = setTimeout(() => setFull(false), FULL_MS);
-      $("fullleft").textContent = mmss(FULL_MS);
-    }
-    $("fullbar").hidden = !S.full;
-    document.body.classList.toggle("full", S.full);
-    if (S.st) render(S.st); // 关的时候马上把原号从页面上拿掉（下一次拿回来的本来就没有）
-    if (S.list.data) renderList(S.list.data);
-    load();
-    if (S.tab === "mem") loadList();
-  }
-
-  async function act(body, el, onErr) {
-    if (!S.api) return null;
-    if (S.full) body.full = 1;
-    if (el) el.disabled = true;
-    S.seq++; // 正在路上的轮询拿回来的是改之前的：不要
-    try {
-      const d = await S.api.apiPost("action", body);
-      if (d && d.confirm) return d;
-      if (d && d.counts) {
-        S.lastOk = Date.now();
-        render(d);
-      }
-      if (d && d.note) showNote(d.note);
-      showErr("");
-      if (S.tab === "mem" || S.list.data) loadList();
-      return d;
-    } catch (e) {
-      if (onErr) onErr(msg(e));
-      else showErr("没做成：" + msg(e));
-      return null;
-    } finally {
-      if (el) el.disabled = false;
-    }
-  }
-
-  async function delTaboo(t) {
-    const body = { op: "del_taboo", sid: t.dataset.sid };
-    if (t.dataset.confirm) body.confirm = t.dataset.confirm;
-    const d = await act(body, t);
-    if (d && d.confirm) {
-      S.confirm = { sid: d.confirm.sid, code: d.confirm.code, what: d.confirm.what, until: Date.now() + (d.confirm.expires_in || 60) * 1000 };
-      renderConfirm();
-      return;
-    }
-    if (d) {
-      S.confirm = null;
-      renderConfirm();
-      showNote("删掉了。");
-    }
-  }
-
-  async function saveEdit(t) {
-    const ta = $("edit-text");
-    if (!S.edit || !ta) return;
-    const text = ta.value.trim();
-    S.edit.text = ta.value;
-    if (!text) {
-      S.edit.err = "新文字是空的";
-      if (S.list.data) renderList(S.list.data);
-      return;
-    }
-    const d = await act({ op: "edit", id: S.edit.id, text: text }, t, (m) => {
-      if (S.edit) S.edit.err = m; // 被卫生规则拦下 / 参数不对：说清楚原因，接着改
-      if (S.list.data) renderList(S.list.data);
+  // ───── 页签：禁忌 ─────
+  function renderTaboo(el, st, P) {
+    var rows = (st.taboos || []).map(function (x) {
+      var what = pick(x, "what");
+      return [{ html: '<span class="fp-muted">#' + esc(x.sid) + "</span>" }, { html: person(x) },
+        x.kind === "叫" ? "别叫他「" + what + "」" : "别提「" + what + "」", { html: place(x) }, P.ago(x.t),
+        { html: P.btn("删掉", { op: "del_taboo", sid: x.sid }, { cls: "danger mini" }) }];
     });
-    if (d) {
-      S.edit = null; // 改成了：收起输入框、重新拿这一页（act 里那一次要是先回来了，还带着输入框）
-      if (S.list.data) renderList(S.list.data);
-      loadList();
-    }
+    var total = st.taboos_total || 0;
+    el.innerHTML = P.help("群友明说「别提 X / 别叫我 X」才记，在哪说的只在哪生效；他自己能 /记忆 删。面板里删掉是真删" +
+      "（每日备份里也删，找不回）：点「删掉」以后先确认一次。", { key: "_taboo_help" }) +
+      P.table(["编号", "谁", "禁忌", "在哪说的（只在那儿生效）", "什么时候", ""], rows, { empty: "还没有。" }) +
+      (total > (st.taboos || []).length ? '<div class="fp-small fp-muted">只列了最近的 ' + (st.taboos || []).length + " 条（一共 " + total + " 条）。</div>" : "");
   }
 
-  document.addEventListener("click", (ev) => {
-    const t = ev.target.closest("button");
-    if (!t) return;
-    if (t.dataset.tab) { show(t.dataset.tab); return; }
-    if (t.id === "docbar") { show("doctor"); return; }
-    if (t.id === "doc-re") {
-      act({ op: "recheck" }, t).then((d) => { if (d && d.report) { S.docAt = Date.now(); renderDoctor(d.report); } });
-      return;
+  // ───── 页签：拦下的 ─────
+  function renderBlocked(el, st, P) {
+    var t = st.today || {}, bn = st.block_names || {};
+    var part = function (o) { return Object.keys(o || {}).filter(function (k) { return o[k]; }).map(function (k) { return (bn[k] || k) + " " + o[k]; }); };
+    var b = part(t.blocked), sh = part(t.shadow);
+    var h = P.help("整理记忆时模型想记、卫生规则没让记的那几句：只存打码后的句子（不超过 60 字），7 天自动清、最多 50 条；只读。" +
+      "觉得拦错了：把这一句（已经打过码）贴到 GitHub 反馈里，我们去改规则。", { key: "_blocked_help" });
+    h += '<div class="mh-p"><b>今天拦下的：</b>' + esc(b.length ? b.join("、") : "今天还没拦下过") + "</div>";
+    if (sh.length) h += '<div class="fp-small fp-muted">只记不拦（照样记下了，只是数一下）：' + esc(sh.join("、")) + "</div>";
+    if (st.mode === "lm") {
+      var w = t.lm || {};
+      h += '<div class="fp-small fp-muted">装着 LivingMemory：它的总结里拿掉的只数个数、不留句子 —— 今天拿掉判断 ' + esc(w.dropped || 0) + " 句" +
+        (w.profile_dropped ? "、用户档案的更新拦下 " + esc(w.profile_dropped) + " 条" : "") + "。</div>";
     }
-    if (t.id === "pg-prev" || t.id === "pg-next") {
-      S.list.page = Math.max(1, (S.list.page || 1) + (t.id === "pg-next" ? 1 : -1));
-      loadList();
-      return;
-    }
-    const ui = t.dataset.ui;
-    if (ui === "edit-open") {
-      const row = ((S.list.data || {}).rows || []).find((x) => x.id === t.dataset.id);
-      if (!row) return;
-      // 改字要在原文上改：没开「显示完整号码」时列表里是打过码的字（名字「阿*」、号码「[号]」），拿它改会把名字永久存成打码的样子
-      if (!S.full || row.raw_text == null) {
-        showNote("改字要在原文上改：先打开右上角「显示完整号码」（5 分钟后自动关），再点「改字」。");
-        return;
-      }
-      S.edit = { id: row.id, text: row.raw_text, err: "" };
-      renderList(S.list.data);
-      return;
-    }
-    if (ui === "edit-cancel") { S.edit = null; if (S.list.data) renderList(S.list.data); return; }
-    if (ui === "edit-save") { saveEdit(t); return; }
-    if (ui === "confirm-cancel") { S.confirm = null; renderConfirm(); return; }
-    if (t.dataset.op === "del_taboo") { delTaboo(t); return; }
-    if (t.dataset.op) act({ op: t.dataset.op, id: t.dataset.id }, t);
-  });
-  document.addEventListener("toggle", (ev) => {
-    const el = ev.target;
-    if (!el || !el.dataset || el.dataset.inj == null) return;
-    if (el.open) S.openInj.add(el.dataset.inj); else S.openInj.delete(el.dataset.inj);
-  }, true);
-  $("full").addEventListener("change", (e) => setFull(e.target.checked));
-  $("f-status").addEventListener("change", (e) => {
-    S.list.status = e.target.value;
-    S.list.page = 1;
-    S.edit = null;
-    loadList();
-  });
-  $("f-q").addEventListener("input", (e) => {
-    clearTimeout(S.list.timer);
-    S.list.timer = setTimeout(() => {
-      S.list.q = e.target.value.trim();
-      S.list.page = 1;
-      S.edit = null;
-      loadList();
-    }, SEARCH_MS);
-  });
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") tick();
-  });
-  setInterval(() => {
-    $("upd").textContent = S.lastOk ? agoMs(Date.now() - S.lastOk) : "";
-    if (S.full) $("fullleft").textContent = mmss(S.fullEnd - Date.now());
-    if (S.confirm) {
-      if (Date.now() > S.confirm.until) {
-        S.confirm = null; // 确认码过期了：收起来（要删再点一次「删掉」）
-        renderConfirm();
-      } else if ($("confirm-left")) {
-        $("confirm-left").textContent = confirmLeft(); // 只改倒计时那几个字（整块重画会吃掉正在点的那一下）
-      }
-    }
-  }, 1000);
-
-  async function start() {
-    for (let i = 0; i < BRIDGE_MS / 100 && !(window.AstrBotPluginView || window.AstrBotPluginPage); i++) {
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    S.api = window.AstrBotPluginView || window.AstrBotPluginPage || null;
-    if (!S.api) {
-      showErr("这个页面要在 AstrBot 的插件页面里打开。");
-      $("docbar").textContent = "体检：读不到（不在 AstrBot 的插件页面里）";
-      return;
-    }
-    try {
-      if (typeof S.api.ready === "function") await Promise.race([S.api.ready(), new Promise((r) => setTimeout(r, BRIDGE_MS))]);
-    } catch (_e) {
-      // 桥自己的 ready 出错也照样试着取数
-    }
-    await load();
-    setInterval(tick, POLL_MS);
+    h += P.table(["什么时候", "在哪", "为什么拦", "那句（打码过）"], (st.samples || []).map(function (x) {
+      return [P.ago(x.t), { html: place(x) }, { html: tag(x.why === "no_src" || x.why === "bot_only" ? "skip" : "warn", x.why_name || x.why) }, x.text];
+    }), { empty: "最近 7 天没拦下过。" });
+    el.innerHTML = h;
   }
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
-  else start();
+
+  // ───── 排查用：最近一次带给模型的那段、最近发生的 ─────
+  function renderDebug(el, st, P) {
+    var inj = st.last_inject || [];
+    var h = '<div class="fp-small fp-muted">每个会话最近一次带给模型的那段（只在这一轮有效，不进对话记录）：只在内存、打码过，最多 20 个会话，重启就清空。</div>' +
+      P.table(["在哪", "什么时候", "带了", "那段（打码过）"], inj.map(function (x) {
+        return [x.where, P.ago(x.t), "记得的事 " + (x.facts || 0) + " 条 · 说话的这个人 " + (x.card || 0) + " 条 · 禁忌 " + (x.taboos || 0) + " 条" +
+          (x.notes ? " · 核对 " + x.notes + " 条" : ""), { html: P.fold("inj:" + x.where, "看那段", '<pre class="mh-pre">' + esc(x.text) + "</pre>") }];
+      }), { empty: "这次启动以后还没带过（只在内存里，重启就清空）。" });
+    var log = st.events || [];
+    h += '<div class="fp-small fp-muted" style="margin-top:8px">最近发生的（整理了几条、拦下什么、谁删了什么、面板改了什么；打过码）：</div>' +
+      (log.length ? '<ul class="mh-log">' + log.map(function (e) { return '<li><span class="fp-muted">' + P.ago(e.t) + "</span> " + esc(e.text) + "</li>"; }).join("") + "</ul>"
+        : '<div class="fp-empty">还没有。</div>');
+    el.innerHTML = h;
+  }
+
+  // ───── 改字、翻页、切到「记忆」页签（本插件自己的按钮）─────
+  function memEl() { return document.getElementById("fp-sec-mem"); }
+  function startEdit(P, el, id, text, fromFull) {
+    ui.edit = { id: id, text: text, err: "", focus: true, fromFull: !!fromFull };
+    drawList(el, P);
+  }
+  function onClick(ev, P) {
+    var b = ev.target && ev.target.closest ? ev.target.closest("button[data-mh]") : null;
+    if (!b || b.disabled) return false;
+    var act = b.getAttribute("data-mh"), el = memEl();
+    if (act === "to-mem") {   // 外壳接着按 data-fp-tab 切页签（返回 false）；「记忆」页签用同一个词、从第一页读
+      LIST.status = "active"; LIST.page = 1; LIST.data = null; ui.edit = null;
+      return false;
+    }
+    if (act === "clear-q") {
+      Q.q = ""; Q.data = null; LIST.page = 1; LIST.data = null; ui.edit = null;
+      var qi = document.querySelector(".mh-q");
+      if (qi) qi.value = "";
+      loadList(P, el);
+      return true;
+    }
+    if (act === "prev" || act === "next") {
+      LIST.page = Math.max(1, (LIST.page || 1) + (act === "next" ? 1 : -1));
+      ui.edit = null;
+      loadList(P, el);
+      return true;
+    }
+    if (act === "edit-open") {
+      var id = b.getAttribute("data-id");
+      var row = ((LIST.data || {}).rows || []).filter(function (x) { return x.id === id; })[0];
+      if (!row) return true;
+      // 改字要在原文上改（打过码的「阿*」「[号]」不能拿来改）：开着「显示完整号码」就用手上的原文，没开就只取这一条的原文（后端记一行打码的日志）
+      if (P.full && row.raw_text != null) { startEdit(P, el, row.id, row.raw_text, true); return true; }
+      b.disabled = true;
+      P.api.apiPost("action", { op: "raw", id: row.id }).then(function (d) {
+        startEdit(P, el, row.id, String((d && d.text) || ""));
+      }).catch(function (e) {
+        b.disabled = false;
+        P.toast("没取到这一条的原文：" + msgOf(e), true);
+      });
+      return true;
+    }
+    if (act === "edit-cancel") { ui.edit = null; drawList(el, P); return true; }
+    if (act === "edit-save") {
+      var ta = el && el.querySelector(".mh-et");
+      if (!ui.edit || !ta) return true;
+      var text = String(ta.value || "").trim();
+      ui.edit.text = ta.value;
+      if (!text) { ui.edit.err = "新文字是空的"; drawList(el, P); return true; }
+      b.disabled = true;
+      P.api.apiPost("action", Object.assign({ op: "edit", id: ui.edit.id, text: text }, P.full ? { full: 1 } : {})).then(function (d) {
+        ui.edit = null;
+        P.toast((d && (d.msg || d.note)) || "改好了。");
+        LIST.at = 0;
+        P.reload();
+      }).catch(function (e) {
+        if (ui.edit) { ui.edit.err = msgOf(e); ui.edit.focus = true; }   // 被卫生规则拦下 / 参数不对：说清楚原因，接着改
+        drawList(el, P);
+      });
+      return true;
+    }
+    return false;
+  }
+
+  // ───── 「这一阵」：先别记 N 小时（外壳画选范围、时长、按钮和「现在临时生效的」，后端 op hold / unhold）─────
+  function holdWhy(st) {
+    if (st.mode === "off") return "「开启 鱼力max · 记忆卫生」关着：本来就不记";
+    if (st.mode === "lm") return "现在是 LivingMemory 在记：本插件本来就不另外记，「先别记」管不到 LivingMemory（要停它去它那边）";
+    if (st.mode === "yield") return "装着别的长期记忆插件、停用了重叠的那块：本插件本来就不记，「先别记」管不到它";
+    return "";
+  }
+
+  if (!window.FishPanel) {   // fishkit_panel.js 没加载上（文件缺了 / 被拦了）：至少说一句人话
+    document.body.textContent = "面板脚本 fishkit_panel.js 没加载上：重新装一次插件，或者到插件的 GitHub 页面反馈。";
+    return;
+  }
+  window.FishPanel.mount({
+    name: "记忆卫生",
+    plugin: "astrbot_plugin_fatfish_memhyg",
+    repo: "github.com/Vegra85/astrbot_plugin_fatfish_memhyg",
+    poll: 15,
+    stats: function (st) {
+      var c = st.counts || {}, k = st.cards || {};
+      return ["在用的记忆 " + (c.active || 0) + " 条", "今天拦下 " + (k.blocked || 0) + " 条"];
+    },
+    holds: {
+      help: "群里在玩剧本杀、说反话、聊不想被记住的事时用：选地方和多久，点「先别记」—— 这阵子那里的聊天不记、不整理（不花钱）；" +
+        "已经记下的照样想得起来，禁忌、防冒充照常。「所有群」不管私聊（私聊单独选「私聊」）。到点自己恢复，随时能撤销。",
+      private: true,
+      hours: function (st) { return (st.hold_cfg || {}).hours; },
+      hoursDefault: function (st) { return (st.hold_cfg || {}).default; },
+      buttons: function (st) {
+        var why = holdWhy(st);
+        return [why ? { label: "先别记", kind: "norec", why: why } : { label: "先别记", kind: "norec" }];
+      }
+    },
+    onState: function (st) {
+      // 每次读到新的 state（轮询、点了按钮）：搜索结果、记忆列表跟着重读（「显示完整号码」开关变了也是）
+      Q.at = 0;
+      LIST.at = 0;
+      if (!F().full && ui.edit && ui.edit.fromFull) ui.edit = null;   // 「显示完整号码」关了：从那里拿原文开的输入框收起来（没保存）
+    },
+    onClick: onClick,
+    main: { title: "搜某个人记了什么", render: renderMain },
+    folds: [
+      { key: "mode", title: function (st) { return "现在：" + (st.mode_name || "自己记（没装别的记忆插件）"); }, render: renderMode },
+      { key: "pending", title: function (st) { return "还没整理的聊天（" + (st.pending_rows || []).length + " 个会话）"; }, render: renderPending }
+    ],
+    tabs: [
+      { key: "mem", title: "记忆", render: renderMem },
+      { key: "taboo", title: "禁忌", render: renderTaboo },
+      { key: "blocked", title: "拦下的", render: renderBlocked }
+    ],
+    debug: { title: "排查用（最近一次带给模型的那段、最近发生的）", render: renderDebug },
+    isState: function (d) { return !!(d && d.counts); }
+  });
 })();
 </script>
 </body>

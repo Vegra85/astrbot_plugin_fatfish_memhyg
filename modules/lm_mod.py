@@ -11,8 +11,8 @@
     2.9 和 2.10 以后的条目头都认；运行时自检：看到它注入的那段里有「记忆 #」行、却一条都认不出（它又改版了）→
     状态改成「它的注入格式变了，没在做」（面板不再显示「开」），日志只记一次；它换了版本才重新试。只有档案、没有条目的那种块不算改版。
 对不上（版本、签名、注入格式）就不挂，日志说一声、面板上写为什么；我们自己的提炼和想起事实照旧暂停（不跟它抢着记），
-禁忌、防冒充、/记忆 指令照常。想让本插件自己记：配置 → 打开「显示全部分组」→ 和别的记忆插件一起装 → 检测到 LivingMemory 怎么办 →
-设成「不管它」。
+禁忌、防冒充、/记忆 指令照常。想让本插件自己记：插件卡片上的齿轮 →「还要调别的」选「和别的记忆插件一起装」→
+「检测到 LivingMemory 怎么办」设成「不管它」（日志里的这句话由 fishkit 的位置表出：mem.where）。
 版本分两档（memhyg-01④）：2.9.1 测过（在真 AstrBot 上跑过）；能挂的范围里别的版本「能挂但没测过」—— 照样挂，日志、面板带一句标注
 （2.15.0 只读过代码、单测按它的结构测过，也算没测过：私聊记忆的列出和归档要改它的数据，先不开，lmhook.READ_ONLY）。
 装上 / 卸下立刻重新看（memhyg-01⑤）：on_plugin_loaded 是它 → 马上看，处理器还没好就隔 2 秒再看、最多一分钟（main.py 起的那个任务）；
@@ -22,10 +22,10 @@ on_plugin_unloaded 是它 → 马上卸下我们那一层：AstrBot 先调它的
 2 分钟内带「确认」再发才调它的 archive_memories（它自己的软删，管理员能在它的 WebUI 里恢复，audit 带 archived_by、reason）。
 全部满足才开（private_caps）：版本在「测过」那一档、引擎的 list_memories_page / archive_memories 签名对得上、作用域是 legacy（按会话隔离）
 或 session；只认 session_id 就是他自己私聊会话（unified_msg_origin「平台:FriendMessage:他的号」）的条；有一样对不上整块不显示。
-只调它引擎的公开方法，不碰它的数据库文件。这是在本人明说之后改别的插件的数据（README 写明）。
+只调它引擎的公开方法，不碰它的数据库文件。这是在本人明说之后改别的插件的数据（docs/详细说明.md 写明）。
 写入前洗日期用的时区每次现取（self.p.mem.tz()：跟 AstrBot 走，见 memory_mod）；它注入那段里的写入时间仍按服务器本地时间解析
 （lmlayer.parse_block 的 time.mktime：它就是按服务器本地时间写的，这样解析才对得上）。
-别家机器人（guard.bot_ids、认 AI 认出来的）写入前不算说话人（memhyg-24）。LivingMemory 自己存的消息，撤回了本插件管不到（README 写明）。
+别家机器人（guard.bot_ids、认 AI 认出来的）写入前不算说话人（memhyg-24）。LivingMemory 自己存的消息，撤回了本插件管不到（docs/详细说明.md 写明）。
 第 5 批：写入前先去密钥 / 证件号 / 银行卡 / 邮箱（今天的 lm.secret），转述的评价也拿掉（lm.hearsay，算在 lm.dropped 里）。
 别的长期记忆插件（memhyg-16，统一做法一.6）：只认装了并启用的（fk.find_installed）；配置 livingmemory.other_memory：
 「只提醒」（默认）日志说一次；「只留禁忌、防冒充和用户自助」→ yielding()：本插件不提炼、不记攒着的聊天、不注入事实（跟 LivingMemory 模式一样），
@@ -50,9 +50,8 @@ from ..core import dates, lmhook, lmlayer, recall, text, yields
 from ..core.conf import Sub, truthy
 
 TAG = "[记忆卫生]"
-FMT_CHANGED = "它的注入格式变了，没在做"
+FMT_CHANGED = "它带给模型的那段格式变了，没在做"
 GONE_WHY = "刚停用 / 卸下了"
-CFG_PATH = "配置 → 打开「显示全部分组」→ 和别的记忆插件一起装"
 PRIVATE_N = 10           # /记忆 我的 里列 LivingMemory 私聊记忆的前几条
 CONFIRM_SEC = 120        # /记忆 删 L<编号>：预览以后多少秒内带「确认」再发才归档
 CALL_TIMEOUT = 10.0      # 调它引擎的方法最多等几秒
@@ -183,7 +182,7 @@ class LMMod:
         st = self.state
         if md is None or self.mode() == "ignore" or not self.p.mem.on():
             self.hook.uninstall()
-            st.update(found=False, why=why if md is None else ("设成了不管它" if self.mode() == "ignore" else "本插件总开关关着"),
+            st.update(found=False, why=why if md is None else ("设成了不管它" if self.mode() == "ignore" else "本插件的「开启」关着"),
                       version=str(getattr(md, "version", "") or "") if md else "", tier="", tier_why="",
                       write=False, write_why="", recall=False, recall_why="")
             self._log()
@@ -233,7 +232,7 @@ class LMMod:
             w = "写入前过滤：等它初始化好就挂（它是后台慢慢初始化的）"
         else:
             w = (f"写入前过滤：没挂（{st['write_why']}；本插件自己的提炼照样暂停，不两套一起记 —— "
-                 f"想让本插件自己记：{CFG_PATH} → 检测到 LivingMemory 怎么办 → 设成「不管它」）")
+                 f"想让本插件自己记：{self.p.mem.where('plugin:livingmemory.mode')}设成「不管它」）")
         r = "召回后按遗忘曲线：开" if st["recall"] else f"召回后按遗忘曲线：不做（{st['recall_why']}）"
         note = f"（{st['tier_why']}）" if st.get("tier") == "untested" and st.get("tier_why") else ""
         lv = "warning" if st["recall_why"] == FMT_CHANGED else "info"
@@ -332,7 +331,7 @@ class LMMod:
         else:
             offs = "；".join(f"{e['name']}：{e['off']}" for e in self.others[:4])
             msg = (f"检测到别的长期记忆插件：{names}。两套长期记忆会一起注入、一起提炼（一起花钱）。想只留一套：去它那边关（{offs}），"
-                   f"或者本插件「{CFG_PATH} → 装了别的长期记忆插件时」设成「只留禁忌、防冒充、自助」。本插件不会去关、去改它")
+                   f"或者{self.p.mem.where('plugin:livingmemory.other_memory')}设成「只留禁忌、防冒充、自助」。本插件不会去关、去改它")
         _say("info", f"{TAG} {msg}")
 
     # ───────── 写入前 ─────────

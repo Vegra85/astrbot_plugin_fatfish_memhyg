@@ -4,10 +4,13 @@
 只读：不调模型、不连外网、不改任何设置（QQ 连没连上只看 aiocqhttp 的连接表，不发请求去问）。
 谁能看（统一做法三.1、一.8）：AstrBot 管理员哪里都能用（私聊里看全部）；本群群主 / 群管理员（QQ 给的群身份：原始事件的 sender.role）
 在本群能用，只给全局项和本群的；改名片叫「群主」的、别家机器人、私聊里的普通人回一句「体检只给群主、群管理员和 AstrBot 管理员看」。
-同一个群（私聊：同一个人）30 秒内只回一次（这次不回 = None）；结果缓存 60 秒（面板「重新检查」带 force=1 不用缓存）。
+同一个群（私聊：同一个人）30 秒内只回一次（这次不回 = None）；结果缓存 60 秒（面板「重新检查」带 refresh=1 / force=1 不用缓存）。
 什么时候跑：插件加载（initialize，冷启动时平台、模型还没加载：查不到的那几样变「查不了」）和 on_platform_loaded 之后各一次，
-只把错误和警告写进日志（一条一行 + 一行汇总；同一项 30 分钟内不重复记）。
-fishkit 1.1.1 没有体检框架：框架（run_all / to_chat / to_log / public）先放在 core/checkup.py。"""
+只把要处理和建议写进日志（一条一行 + 一行汇总；提示不写成警告；同一项 30 分钟内不重复记）。
+v0.3.0（统一做法十.1）：聊天里的那段、一句话状态、开机日志都交给 fishkit 1.2.0 的 check_chat / check_headline / check_log
+（9 个插件同一套写法）；规则、汇总、public 还在 core/checkup.py。
+十一.2：群里的 /记忆 体检多列 2 条提示（first 的「新手先做」在前）、最后一行写面板在哪；面板 doctor 接口出去之前
+modules/web_mod.py 补上每一项的「去改」（fk.check_attach：白名单里的项面板就地改，别的给直达地址 + 点法）。"""
 
 import asyncio
 import json
@@ -32,8 +35,9 @@ PLATFORM_DELAY = 5.0    # 平台加载完（on_platform_loaded，每个平台来
 SCOPES_MAX = 30         # 会话覆盖：最多查这次知道的几个会话
 PROGRESS_MAX = 20       # 攒着的群：最多列几个
 DENY = "体检只给群主、群管理员和 AstrBot 管理员看。"
-# 私聊里被拒、AstrBot 管理员里又一个 QQ 号都没有（默认 ["astrbot"]）：多半是装插件的人自己，告诉他下一步
-DENY_PRIVATE_HINT = "要在私聊里用：AstrBot 配置 → 管理员 ID 填你的 QQ 号（私聊发 /sid 能看到）；或者在你当群主的群里发 /记忆 体检、打开面板「体检」页。"
+# 私聊里被拒、AstrBot 管理员里又一个 QQ 号都没有（默认 ["astrbot"]）：多半是装插件的人自己，告诉他下一步（去哪改用 fishkit 的位置表）
+DENY_PRIVATE_HINT = ("要在私聊里用：在 WebUI 的" + fk.where_text("astrbot:admins_id") + "里填上你的 QQ 号（私聊发 /sid 能看到号）；"
+                     "或者在你当群主的群里发 /记忆 体检、打开" + fk.panel_where(DISPLAY)["text"] + "看最上面那句话。")
 SCHEMA_FILE = Path(__file__).resolve().parent.parent / "_conf_schema.json"
 
 
@@ -338,6 +342,7 @@ class CheckupMod:
             "pending": safe(self._pending),
             "lm_today": lm_today,
             "react_today": react,
+            "holds": safe(lambda: list(mem.holds.view()["rows"])) if getattr(mem, "holds", None) is not None else [],
         }
 
     # ───────── 跑、缓存 ─────────
@@ -356,14 +361,13 @@ class CheckupMod:
         return rep
 
     def brief(self):
-        """面板顶栏的体检条：{error, warn, ok, skip, tip, at, line, top}（只有数、一句话和前三个问题的标题：有错误红条
-        「1 项错误：……」、只有警告黄条、全过绿条）；出错 → None"""
+        """state 里顺带的体检汇总：{error, warn, info, ok, skip, at, headline}（面板外壳的状态块读 doctor 接口；这份给别的地方看）；
+        出错 → None"""
         try:
             rep = self.report()
             items = CK.visible(rep.get("items"), all_=True)
-            top = [{"status": x.get("status"), "title": CK.scrub(x.get("title"))}
-                   for x in CK.problems(items) if x.get("status") in ("error", "warn")][:3]
-            return dict(CK.counts(items), at=int(rep.get("at") or 0), line=CK.summary_line(items), top=top)
+            c = fk.check_counts(items)
+            return dict(c, at=int(rep.get("at") or 0), headline=CK.scrub(fk.check_headline(c, items)))
         except Exception:  # noqa: BLE001
             return None
 
@@ -387,12 +391,12 @@ class CheckupMod:
         return any(str(x).strip().isdigit() and len(str(x).strip()) >= 5 for x in ids)
 
     def _here_item(self, scope, g):
-        """发指令的那个群：攒到哪了（现算，提示）"""
+        """发指令的那个群：攒到哪了（现算）"""
         mem = self.p.mem
         gid = fk.parse_umo(scope)["group_id"]
         show = mem.masker.gid(gid)
         p = mem.pending.get(scope) or {}
-        return CK.item(f"own.progress@{g[:6]}", CK.G_OWN, "ok", f"{show}：攒了 {mem._rounds(p) if p else 0} 轮", tip=True,
+        return CK.item(f"own.progress@{g[:6]}", CK.G_OWN, "ok", f"{show}：还没整理的 {mem._rounds(p) if p else 0} 轮",
                        now=CK.clip(mem.progress_text(scope, "", time.time(), mine=False), 120), scope=f"group:{show}", g=g)
 
     def cmd(self, event):
@@ -421,14 +425,23 @@ class CheckupMod:
             items = [x for x in CK.visible(rep.get("items"), g=g) if not (str(x.get("id") or "").startswith("own.progress@") and x.get("_g") == g)]
             items.append(self._here_item(fk.umo_of(event), g))
             items.sort(key=CK._rank)
-            return CK.to_chat(rep, items, panel=bool(getattr(self.p, "web_ok", False)), max_items=CK.CHAT_MAX)
-        return CK.to_chat(rep, CK.visible(rep.get("items"), all_=True), panel=bool(getattr(self.p, "web_ok", False)), max_items=CK.PRIVATE_MAX)
+            # 十.1 的聊天格式（fishkit.check_chat）：要处理 / 建议照列（群里最多 6 条），再加最要紧的 2 条提示（first 的「新手先做」在前，
+            # 十一.2）；倒数第二行「只读…要改的请 AstrBot 管理员在 WebUI 里改」，最后一行写面板在哪
+            return fk.check_chat(dict(rep, items=items), limit=fk.CHECK_CHAT_MAX, panel=bool(getattr(self.p, "web_ok", False)),
+                                 tips=2, panel_at=self.panel_at())
+        return fk.check_chat(dict(rep, items=CK.visible(rep.get("items"), all_=True)), limit=CK.PRIVATE_MAX,
+                             panel=bool(getattr(self.p, "web_ok", False)), tips=2, panel_at=self.panel_at())
+
+    def panel_at(self):
+        """「WebUI 左侧「扩展功能」→「记忆卫生面板」」（fishkit.panel_where：9 个插件同一种写法）"""
+        return fk.panel_where(DISPLAY, plugin=self.plugin_name)["text"]
 
     def web(self, force=False):
-        """面板 doctor 接口的 data：三.2 的结构（打码，去掉内部字段）+ 「哪里不对」表 + 一句话汇总"""
+        """面板状态块和「体检明细」（doctor 接口的 data，十.2）：三.2 的结构（打码，去掉内部字段）+ headline（一句话状态，
+        fishkit.check_headline）+ peers（认得 / 装了的同类插件）；要处理 / 建议的项带 faq（README「常见问题」里对应那一条）"""
         rep = self.report(force=force)
         items = CK.visible(rep.get("items"), all_=True)
-        return CK.public(rep, items, faq=CK.faq_rows(self.schema()), line=CK.summary_line(items))
+        return CK.public(rep, items, headline=fk.check_headline(fk.check_counts(items), items))
 
     # ───────── 开机、平台加载完：只把问题写进日志 ─────────
     def schedule(self, why="开机", delay=BOOT_DELAY, booting=False):
@@ -448,16 +461,16 @@ class CheckupMod:
         return t
 
     async def boot(self, why="开机", *, delay=0.0, booting=False):
-        """体检一次，错误 / 警告一条一行写进日志（同一项 30 分钟内不重复记），最后一行汇总 → 这次的结果（出错 → None）"""
+        """体检一次，要处理 / 建议一条一行写进日志（同一项 30 分钟内不重复记；提示不写成警告），最后一行汇总 → 这次的结果（出错 → None）"""
         try:
             if delay:
                 await asyncio.sleep(delay)
             if getattr(self.p, "_closed", False):
                 return None
             rep = self.report(force=True, booting=booting)
-            lines = CK.to_log(rep, why=why)
-            # 跟 to_log 同一个顺序：一条问题一行。同一项（id + 状态）30 分钟内记过就不再记（「现在」那半句变了也算同一项）
-            probs = sorted([x for x in rep.get("items") or [] if x.get("status") in ("error", "warn")], key=CK._rank)
+            lines = fk.check_log(rep, cmd=CK.CMD, why=why)
+            # 跟 check_log 同一个顺序：一条问题一行。同一项（id + 状态）30 分钟内记过就不再记（「现在」那半句变了也算同一项）
+            probs = CK.problems(rep.get("items") or [])
             now = time.time()
             for x, ln in zip(probs, lines[:-1]):
                 k = (str(x.get("id") or ""), str(x.get("status") or ""), str(x.get("scope") or ""))

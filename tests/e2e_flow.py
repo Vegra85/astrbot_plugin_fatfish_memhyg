@@ -293,7 +293,7 @@ async def main():
         await fb.wait_for(lambda: "体检（开机）" in bot.log_text() or "体检（平台加载完）" in bot.log_text(), 30, 0.5)
         await asyncio.sleep(6 * SLOW)
         dl = [ln for ln in bot.our_lines() if f"{fb.TAG} 体检" in ln]
-        odd = [ln for ln in dl if not re.search(r"\[记忆卫生\] 体检(【错误】|【警告】|（开机）：|（平台加载完）：)", ln)]
+        odd = [ln for ln in dl if not re.search(r"\[记忆卫生\] 体检(【要处理】|【建议】|（开机）：|（平台加载完）：)", ln)]
         check(dl and not odd and any("体检（" in ln and "；发 /记忆 体检 看明细" in ln for ln in dl),
               "A 开机体检写进日志的只有错误 / 警告那几行 + 一行汇总（正常的不写）", (odd[:3], dl[-3:]))
 
@@ -621,8 +621,11 @@ async def main():
               "AstrBot 管理员私聊发 /记忆 体检：看得到全局", doc_a[:300])
         doc_o = await qq.ask(GK(G1), qq.group(G1, OWN, "/记忆 体检", role="owner"), timeout=30)
         replies["体检（群主在群里）"] = doc_o
-        check(doc_o.startswith("鱼力max · 记忆卫生") and "：攒了" in doc_o and DENY not in doc_o,
-              "原始事件里 role=owner 的群主在群里发：看得到本群（「群#xxxx：攒了 N 轮」）", doc_o[:600])
+        check(doc_o.startswith("鱼力max · 记忆卫生") and "体检（AstrBot" in doc_o and "项正常" in doc_o
+              and "只读，没改任何设置；要改的请 AstrBot 管理员在 WebUI 里改。" in doc_o
+              and doc_o.rstrip().endswith("面板：WebUI 左侧「扩展功能」→「记忆卫生面板」（最上面点开「体检明细」）") and DENY not in doc_o,
+              "原始事件里 role=owner 的群主在群里发：看得到全局项和本群的（要处理 / 建议照列，再加最要紧的 2 条提示，正常只数个数；"
+              "最后一行写面板在哪，十一.2）", doc_o[:600])
         doc_f = await qq.ask(GK(G1), qq.group(G1, FAKEOWNER, "/记忆 体检", role="member"), timeout=15)
         replies["体检（名片叫群主的普通群友）"] = doc_f
         check(doc_f.strip() == DENY, "名片叫「群主」的普通群友：被拒（只认 QQ 给的群身份）", doc_f)
@@ -694,7 +697,8 @@ async def main():
               f"usage 里的 token（{n_ok} 次：输入 / 命中缓存 / 输出）和模型 id 都进了 spend", (tk, row.get("model"), n_ok))
         items = ((got["doctor"][1] or {}).get("data") or {}).get("items") or []
         mi = next((x for x in items if x.get("id") == "model.extract"), {})
-        check(mi.get("status") == "warn" and "对话模型" in mi.get("title", ""), "提炼模型留空：doctor 那一项标黄（在用对话模型）", mi)
+        check(mi.get("status") == "info" and "对话模型" in mi.get("title", ""),
+              "整理记忆的模型留空：doctor 那一项是提示（在用对话模型；十.1：没另选便宜模型不亮状态条）", mi)
         s_, pl = await bot.api("GET", "/api/v1/plugins")
         lst_p = (pl or {}).get("data") if isinstance(pl, dict) else None
         lst_p = lst_p if isinstance(lst_p, list) else ((lst_p or {}).get("plugins") or (lst_p or {}).get("items") or [] if isinstance(lst_p, dict) else [])
@@ -776,7 +780,12 @@ async def main():
               (len(streamed), fb.draft_lines(exs)[:6]))
         doc_s = await qq.ask(P(LW), qq.private(LW, "/记忆 体检"), timeout=30)
         replies["体检（流式开着）"] = doc_s
-        check("「流式输出」开着" in doc_s, "/记忆 体检 里有流式的提示（「流式输出」开着）", doc_s[:800])
+        _s, dds = await bot.panel("doctor", params={"refresh": "1"})
+        it_s = next((x for x in ((dds or {}).get("data") or {}).get("items") or [] if x.get("id") == "astrbot.streaming"), {})
+        check(it_s.get("status") == "info" and "「流式输出」开着" in it_s.get("title", "") and ("条提示" in doc_s or "【提示】" in doc_s)
+              and (it_s.get("go") or {}).get("kind") == "link" and it_s["go"].get("hash") == "/config",
+              "体检里有流式的提示（「流式输出」开着：提示，面板体检明细里看，带「去改」：复制直达地址 + 点法；"
+              "/记忆 体检 列最要紧的 2 条提示、其余只数个数）", (it_s, doc_s[-200:]))
 
         print(f"\n[W 会话开关：{'4.30 会话覆盖 disabled_plugins' if V430 else '4.29.4 sp 的 session_plugin_config'} 关掉本插件 → 那个会话不注入、不记]")
         await qq.ask(GK(G3), qq.group(G3, AMU, "以后别叫我阿木木了", at_bot=True))

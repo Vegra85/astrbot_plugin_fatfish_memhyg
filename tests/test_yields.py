@@ -368,8 +368,8 @@ async def main():
     check(pg.mem._maybe_extract(P_AMU, time.time() + 3600, idle=True) is False and not pg.context.prompts, "不提炼（一次模型都没调）")
     g3 = pg.mem.progress(P_AMU, AMU)
     pt = pg.mem.progress_text(P_AMU, AMU)
-    check(g3["mode"] == "yield" and g3["others"] == ["Mnemosyne 长期记忆"] and "Mnemosyne 长期记忆" in pt and "让路" in pt,
-          "进度：mode=yield，说清在给谁让路", (g3["mode"], pt))
+    check(g3["mode"] == "yield" and g3["others"] == ["Mnemosyne 长期记忆"] and "Mnemosyne 长期记忆" in pt and "停用了本插件跟它重叠的那块" in pt,
+          "进度：mode=yield，说清装着哪个、停用了本插件跟它重叠的那块（v0.3.0 起不说「让路」）", (g3["mode"], pt))
     mine = pg.mem.cmd_mine(Ev(AMU, "/记忆 我的", mid="35"))
     check(f"#{f_cat['sid']} 阿木 养了一只橘猫" in mine and "别叫你「木头」" in mine and "装着别的长期记忆插件" in mine,
           "/记忆 我的 照常：以前记的、禁忌都看得到；说一句装着别的长期记忆插件", mine)

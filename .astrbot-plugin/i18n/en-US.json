@@ -2,31 +2,27 @@
   "metadata": {
     "display_name": "FatFish · Memory Hygiene",
     "short_desc": "Keeps facts, not guesses; memories fade; members can view and delete their own",
-    "desc": "The bot remembers group members the way a person would: who said or did what and when, with guesses, hearsay and jokes never stored as fact. \"Tomorrow\" is saved as a real date, memories fade and blur over time, and members can look up and delete what it remembers about them. With LivingMemory installed it becomes LivingMemory's hygiene layer instead of keeping a second memory. Works out of the box: just pick a cheap model for extraction (there is a daily cap, and failed calls are not counted). Works alongside the other FatFish plugins without stepping on them. QQ (aiocqhttp) only; the commands and replies are in Chinese."
+    "desc": "The bot remembers group members the way a person would: who said or did what and when, with guesses, hearsay and jokes never stored as fact. \"Tomorrow\" is saved as a real date, memories fade and blur over time, and members can look up and delete what it remembers about them. With LivingMemory installed it becomes LivingMemory's hygiene layer instead of keeping a second memory. Works out of the box: just pick a cheap model for organizing memories (there is a daily cap, and failed calls are not counted). Works alongside the other FatFish plugins and splits the work with them. QQ (aiocqhttp) only; the commands and replies are in Chinese."
   },
   "views": {
     "panel": {
       "title": "Memory Hygiene panel",
-      "description": "Health check, memories, taboos, blocked writes, spending, troubleshooting"
+      "description": "Status, look up what it remembers about someone, memories, taboos, blocked writes, health check details"
     }
   },
   "pages": {
     "panel": {
       "title": "Memory Hygiene panel",
-      "description": "Health check, memories, taboos, blocked writes, spending, troubleshooting"
+      "description": "Status, look up what it remembers about someone, memories, taboos, blocked writes, health check details"
     }
   },
   "config": {
     "main": {
-      "description": "Master switch / where to use it",
-      "hint": "First time: pick a cheap model under \"Extraction\" below, then send /记忆 体检 (health check) in a group you own (or open the panel's health-check tab) to see what is not set up yet. With LivingMemory installed it becomes LivingMemory's hygiene layer and does not keep a second memory.",
-      "enabled": {
-        "description": "Enable FatFish · Memory Hygiene",
-        "hint": "Off = it records nothing, recalls nothing, injects nothing and leaves LivingMemory alone. /记忆 我的 and /记忆 删 (view / delete your own memories) still work: deleting your own data should never be switched off."
-      },
+      "description": "Where to use it",
+      "hint": "Where it remembers: private chats, groups. First time: pick a cheap model under \"Organizing memories\" below, then send /记忆 体检 (health check) in a group you own. \"Normal\" means you are set.",
       "private": {
         "description": "Use in private chats",
-        "hint": "In private chats every message calls the model, and what it remembers is between the two of you. Private-chat memories are only recalled in that private chat, never in groups."
+        "hint": "Private-chat memories are only recalled in that private chat, never in groups."
       },
       "group": {
         "description": "Use in groups",
@@ -35,26 +31,31 @@
       "groups": {
         "description": "Only use in these groups",
         "hint": "Group numbers. Empty = all groups (when the option above is on). Each group's memories are stored separately and are never recalled in another group."
-      }
-    },
-    "extract": {
-      "description": "Extraction (every few rounds, one model call pulls out facts under the hygiene rules)",
-      "provider_id": {
-        "description": "Model used for extraction (pick a cheap one)",
-        "hint": "The setting that matters most: empty = the chat model (often the most expensive). A cheap, fast model without thinking is enough: one extraction is a few thousand input tokens and a few hundred output tokens."
-      },
-      "daily_max": {
-        "description": "Max extractions per day (spending cap)",
-        "hint": "Across all chats, counting only successful calls (failures are not charged); at most a quarter of it per hour (at least 5). Once reached, no more extraction today: chatting and recall go on as usual and the pending chat is kept. 0 = never extract."
       },
       "show_advanced": {
-        "description": "Show this group's advanced options",
+        "description": "Show advanced options",
         "hint": "Off only folds them away: advanced options you changed still apply."
       }
     },
-    "show_advanced": {
-      "description": "Show all groups",
-      "hint": "Off only folds them away: whatever you changed in those groups still applies."
+    "extract": {
+      "description": "Organizing memories",
+      "hint": "Every few rounds, one model call turns the chat into memories.",
+      "provider_id": {
+        "description": "Model used to organize memories (pick a cheap one)",
+        "hint": "The setting that matters most: empty = the chat model (often the most expensive). A cheap, fast model without thinking is enough: one run is a few thousand input tokens and a few hundred output tokens."
+      },
+      "daily_max": {
+        "description": "Max runs per day (spending cap)",
+        "hint": "Across all chats, counting only successful calls (failures are not charged); at most a quarter of it per hour (at least 5). Once reached, no more organizing today and the pending chat waits for tomorrow. 0 = never organize."
+      },
+      "show_advanced": {
+        "description": "Show advanced options",
+        "hint": "Off only folds them away: advanced options you changed still apply."
+      }
+    },
+    "show_section": {
+      "description": "Adjust something else",
+      "hint": "Pick a group to show only that group; \"Don't adjust\" folds them away, and whatever you changed still applies."
     }
   }
 }

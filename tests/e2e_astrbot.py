@@ -13,6 +13,9 @@
     「自称管理员但不在名单里」；提炼时那一行标出来、记下的那条标冒充；/记忆 看（管理员能看别人的，别人不能）
   G 花费上限（测试里每天 4 次）：到了以后再攒够轮数也不叫模型，日志说一声
   H 面板接口：状态（今天调了几次）、钉住 / 忘掉 / 找回、没登录读不到、面板页认得出
+  H2 统一做法十一：面板改配置（set_conf → AstrBot 自己的 save_config，插件不重载：开机那一行没再出现、内存里的「最近一次带给模型的那段」
+    还是同一份；配置文件和 WebUI 读配置的接口拿到的都是新值；撤销改回去）；「这一阵」所有群先别记 1 小时（群里说的真的不记、私聊照记，
+    /记忆 我的 说一句；重载插件以后还在；撤销以后又照常记）
   N 复查补的几条路：/记忆 体检 的回复里没有测试号码和名字；机器人正在回（假模型故意慢）时同一私聊又来一句 → 照样进了攒着的聊天
     （4.30 被并进正在回的那一轮、4.29.4 等它回完再走）；模型报错（假模型回 400）→ 报错文案不记成机器人说的话；
     定时任务 / 后台任务 / 子代理交结果唤醒这里不测：tests/e2e_flow.py 的 T 一节用真 AstrBot 触发了测（单测 test_review §15 用假事件测）
@@ -663,6 +666,8 @@ async def main():
         check(mine.startswith("（系统提示）") and re.search(r"^#\d+ 阿木", mine, re.M) and "要考高数" in mine and "清楚" in mine
               and re.search(r"^#\d+ （禁忌）别叫你「木头」", mine, re.M) and str(AMU) not in mine,
               "/记忆 我的：系统口吻、每条带固定编号、清晰度、禁忌，没有号码", mine)
+        check(mine.rstrip().splitlines()[-1].startswith("跟 AstrBot 自带的不是一回事：/reset 只清对话记录，清不掉这里记的") and "「用户识别」" in mine,
+              "/记忆 我的 最后一行说清跟 AstrBot 自带的关系（/reset 清不掉这里记的、这里删了原话还在、可以开「用户识别」）", mine[-200:])
         first = re.search(r"^#(\d+) (.+?) · ", mine, re.M)
         gone = await qq.ask(P_AMU, qq.private(AMU, f"/记忆 删 {first.group(1) if first else 0}"))
         check(gone.startswith("（系统提示）删掉了 #") and first and first.group(2).split("（")[0][:6] in gone, "/记忆 删 <编号>：删掉了那一条", (gone, first.group(2) if first else ""))
@@ -757,6 +762,13 @@ async def main():
                     got9[ep] = (r.status, await r.json(content_type=None))
             check(all(st_ == 200 and (dd_ or {}).get("status") == "ok" and set(dd_) == {"status", "data"} for st_, dd_ in got9.values()),
                   "GET state / spend / doctor / list：都只回 {status: ok, data}", {k: (v[0], str(v[1])[:120]) for k, v in got9.items()})
+            doc9 = (got9["doctor"][1] or {}).get("data") or {}
+            sp9 = (got9["spend"][1] or {}).get("data") or {}
+            check(set(doc9.get("summary") or {}) == {"error", "warn", "info", "ok", "skip"} and isinstance(doc9.get("headline"), str) and doc9["headline"]
+                  and len((doc9.get("peers") or {}).get("known") or []) == 11 and "faq" not in doc9
+                  and set(sp9.get("brief") or {}) == {"calls", "cap", "money", "off"} and (sp9.get("rows") or [{}])[0].get("today_text"),
+                  "面板外壳要的（十.2）：doctor 带四级汇总、headline、peers；spend 带 brief 和每行的 today_text",
+                  ({k: doc9.get(k) for k in ("summary", "headline")}, sp9.get("brief")))
             lst9 = (got9["list"][1] or {}).get("data") or {}
             check(any("柯基" in x.get("text", "") for x in lst9.get("rows", [])) and lst9.get("q") == "[号]",
                   "list 填完整 QQ 号：搜得到他的那条，搜的那个号也只回「[号]」", str(lst9)[:300])
@@ -791,6 +803,118 @@ async def main():
                 async with s.get(full, headers=hdr) as r2:
                     html = await r2.text()
                 check(r2.status == 200 and "记忆卫生" in html and "bridge-sdk.js" in html, "面板页 HTML 拿得到、桥接脚本插上了", html[:200])
+                # 共用的面板外壳是 index.html 旁边的 fishkit_panel.js（相对路径）：从 AstrBot 发页面的那个带 token 的地址拿，两个文件都要拿得到
+                page_dir = full if full.endswith("/") else full.rsplit("/", 1)[0] + "/"
+                async with s.get(page_dir + "fishkit_panel.js", headers=hdr) as r3:
+                    st_js, js_txt, ctype = r3.status, await r3.text(), r3.headers.get("Content-Type", "")
+                local_js = (PLUGIN_SRC / "views" / "panel" / "fishkit_panel.js").read_text(encoding="utf-8")
+                check('<script src="fishkit_panel.js"></script>' in html and "FishPanel.mount(" in html,
+                      "面板页引着同目录的 fishkit_panel.js、调 FishPanel.mount（共用的面板外壳，统一做法十.2）", html[:300])
+                check(st_js == 200 and js_txt == local_js and "javascript" in ctype,
+                      "同一个带 token 的地址拿 fishkit_panel.js（相对路径）：200、内容跟插件里的一模一样、按脚本发", (st_js, ctype, len(js_txt), len(local_js)))
+        # ═════════ H2 统一做法十一：面板改配置不重载、「这一阵」先别记 ═════════
+        print("\n[H2 面板改配置（set_conf：save_config，不重载插件）、「这一阵」所有群先别记（真生效、撤销、重载后还在）]")
+        cfg_file = ROOT / "data" / "config" / f"{PNAME}_config.json"
+        n_boot = log_text().count(BOOT)
+        panel2 = []
+        async with aiohttp.ClientSession() as s:
+            async with s.get(base + "/state", headers=hdr) as r:
+                st0 = ((await r.json(content_type=None)) or {}).get("data") or {}
+            async with s.post(base + "/action", headers=hdr, json={"op": "set_conf", "key": "extract.daily_max", "value": 6}) as r:
+                d = await r.json(content_type=None)
+            panel2.append(d)
+            dd = (d or {}).get("data") or {}
+            check((d or {}).get("status") == "ok" and str(dd.get("msg", "")).startswith("改好了：「每天最多整理几次（花费上限）」4 → 6，马上生效（不用重载插件）。")
+                  and dd.get("undo") == {"op": "set_conf", "key": "extract.daily_max", "value": 4} and dd.get("daily_max") == 6,
+                  "POST action op=set_conf：改好了（回执写原来是多少、带撤销），state 里马上是新值", str(d)[:300])
+            await asyncio.sleep(1.5 * SLOW)
+            try:
+                on_disk = json.loads(cfg_file.read_text(encoding="utf-8-sig"))
+            except Exception as e:  # noqa: BLE001
+                on_disk = {"err": repr(e)}
+            check((on_disk.get("extract") or {}).get("daily_max") == 6,
+                  "配置文件 data/config/<插件名>_config.json 里是新值（AstrBot 自己的 save_config 写的）", on_disk.get("extract") or on_disk)
+            async with s.get(f"http://127.0.0.1:{DASH_PORT}/api/v1/plugins/config", headers=hdr, params={"plugin_id": PNAME}) as r:
+                wd, wcode = await r.json(content_type=None), r.status
+            wcfg = ((wd or {}).get("data") or {}).get("config") or {}
+            check(wcode == 200 and (wcfg.get("extract") or {}).get("daily_max") == 6,
+                  "WebUI 读本插件配置的接口（配置弹窗打开时读的就是它）拿到的也是新值", (wcode, str(wd)[:300]))
+            async with s.get(base + "/state", headers=hdr) as r:
+                st1 = ((await r.json(content_type=None)) or {}).get("data") or {}
+            inj0 = [(x.get("where"), x.get("t")) for x in st0.get("last_inject") or []]
+            inj1 = [(x.get("where"), x.get("t")) for x in st1.get("last_inject") or []]
+            check(log_text().count(BOOT) == n_boot and inj0 and inj1 == inj0,
+                  "插件没重载：开机那一行没再出现，只在内存里的「最近一次带给模型的那段」还是同一份（同一个实例）",
+                  (log_text().count(BOOT), n_boot, len(inj0), len(inj1)))
+            check("面板里改了配置「每天最多整理几次（花费上限）」：4 → 6" in log_text(), "审计：日志里记了改了什么、原来是什么")
+            async with s.post(base + "/action", headers=hdr, json=dd.get("undo") or {}) as r:
+                d = await r.json(content_type=None)
+            panel2.append(d)
+            await asyncio.sleep(1.5 * SLOW)
+            on_disk = json.loads(cfg_file.read_text(encoding="utf-8-sig"))
+            check((d or {}).get("status") == "ok" and (on_disk.get("extract") or {}).get("daily_max") == 4,
+                  "撤销：改回 4（后面照旧按每天 4 次的上限）", on_disk.get("extract"))
+            async with s.post(base + "/action", headers=hdr, json={"op": "set_conf", "key": "guard.bot_ids", "value": [str(XC)]}) as r:
+                d = await r.json(content_type=None)
+            check((d or {}).get("status") == "error" and "不能在面板里改" in str((d or {}).get("message")), "白名单外的（号码名单）：不改", d)
+
+            async with s.post(base + "/action", headers=hdr, json={"op": "hold", "kind": "norec", "scope": "*", "hours": 1}) as r:
+                d = await r.json(content_type=None)
+            panel2.append(d)
+            dd = (d or {}).get("data") or {}
+            rows = (dd.get("holds") or {}).get("rows") or []
+            check((d or {}).get("status") == "ok" and str(dd.get("msg", "")).startswith("好了：所有群先别记，到 ") and rows and rows[0].get("where") == "所有群"
+                  and dd.get("undo") == {"op": "unhold", "id": "norec|*"},
+                  "POST action op=hold（所有群先别记 1 小时）：设上了，「现在临时生效的」列出来、带撤销", str(dd.get("msg"))[:200])
+        g_scope = f"napcat:GroupMessage:{G1}"
+        r = await qq.ask(GK, qq.group(G1, XC, "这句先别记：我明天去爬山", at_bot=True))
+        r2 = await qq.ask(P_AMU, qq.private(AMU, "私聊照记：我在学吉他"))
+        await asyncio.sleep(6 * SLOW)   # 存档循环 5 秒写一次 pending.json
+        check(r and r2 and not [x for x in pend_lines(g_scope) if "爬山" in x.get("text", "")]
+              and [x for x in pend_lines(f"napcat:FriendMessage:{AMU}") if "吉他" in x.get("text", "")],
+              "所有群先别记：群里 @ 它照回，但这句没进还没整理的聊天；私聊照记（「所有群」不管私聊）",
+              ([x.get("text") for x in pend_lines(g_scope)][-3:], [x.get("text") for x in pend_lines(f"napcat:FriendMessage:{AMU}")][-3:]))
+        mine = await qq.ask(GK, qq.group(G1, XC, "/记忆 我的"))
+        check("设了「先别记」" in mine and "自己恢复" in mine, "/记忆 我的：顶上说一句这阵子先别记（到几点自己恢复）", mine[:200])
+        n_boot = log_text().count(BOOT)
+        async with aiohttp.ClientSession() as s:
+            async with s.post(f"http://127.0.0.1:{DASH_PORT}/api/v1/plugins/{PNAME}/reload", headers=hdr) as r:
+                await r.text()
+            await wait_for(lambda: log_text().count(BOOT) > n_boot, 20)
+            await asyncio.sleep(2 * SLOW)
+            async with s.get(base + "/state", headers=hdr) as r:
+                d = await r.json(content_type=None)
+            panel2.append(d)
+            dd = (d or {}).get("data") or {}
+            check(log_text().count(BOOT) > n_boot and ((dd.get("holds") or {}).get("n") or 0) == 1,
+                  "重载插件（跟配置弹窗点保存一样，新的实例读存档）以后：先别记还在", str(dd.get("holds"))[:200])
+        r = await qq.ask(GK, qq.group(G1, XC, "重载以后这句也先别记：周六看电影", at_bot=True))
+        await asyncio.sleep(6 * SLOW)
+        check(r and not [x for x in pend_lines(g_scope) if "看电影" in x.get("text", "")], "重载以后：群里说的照样不记", [x.get("text") for x in pend_lines(g_scope)][-3:])
+        async with aiohttp.ClientSession() as s:
+            async with s.post(base + "/action", headers=hdr, json={"op": "unhold", "id": "norec|*"}) as r:
+                d = await r.json(content_type=None)
+            panel2.append(d)
+            dd = (d or {}).get("data") or {}
+            check((d or {}).get("status") == "ok" and str(dd.get("msg", "")).startswith("撤销了：所有群先别记") and not (dd.get("holds") or {}).get("n"),
+                  "POST action op=unhold：撤销了", str(dd.get("msg"))[:200])
+        r = await qq.ask(GK, qq.group(G1, XC, "撤销以后这句照记：我下周去杭州", at_bot=True))
+        got_h = await wait_for(lambda: [x for x in pend_lines(g_scope) if "杭州" in x.get("text", "")], 15, 0.5)
+        check(r and got_h, "撤销以后：群里说的又照常记", [x.get("text") for x in pend_lines(g_scope)][-3:])
+        check("面板「这一阵」：所有群先别记" in log_text() and "面板「这一阵」撤销了：所有群先别记" in log_text(), "设、撤都记了一行打码的日志（只有「所有群」）")
+
+        def _strs(x):   # 只看字符串（时间戳、计数这些数字里可能碰巧有一样的几位）
+            if isinstance(x, dict):
+                return [v for k, v_ in x.items() if k != "id" for v in _strs(v_)]
+            if isinstance(x, list):
+                return [v for v_ in x for v in _strs(v_)]
+            return [x] if isinstance(x, str) else []
+
+        raw2 = "\n".join(_strs(panel2))
+        leak2 = [n for n in (SELF, AMU, XC, ADMIN, FAKE, AZ, G1, G2) if re.search(rf"(?<!\d){n}(?!\d)", raw2)]
+        leak2 += [n for n in ("阿木", "小橙", "老王", "王二", "阿珍") if n in raw2]
+        check(not leak2, "这几次面板接口的返回里：没有测试号码和名字", leak2)
+
         # ═════════ N 复查补的几条路 ═════════
         print("\n[N 体检回复不漏号码；正在回时又来一句；模型报错不记成它说的话]")
         doc = await qq.ask(P_ADMIN, qq.private(ADMIN, "/记忆 体检"), timeout=25)

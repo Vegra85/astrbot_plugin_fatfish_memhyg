@@ -526,7 +526,7 @@ class Store:
             self.warn("存档读不了（内容坏了），旧文件改名留着（memory.broken.<时间>.json），备份也读不了：从空的开始")
         elif how == "unreadable":
             self.warn("存档读不了（多半被杀毒 / 同步盘 / 备份软件占着）：这次运行只读 —— 不写盘、不提炼、不删，"
-                      "免得拿空的盖掉好存档；占用解除后会自动再读（或者重启插件）")
+                      "免得拿空的盖掉好存档；占用解除后会自动再读（或者重载插件：插件卡片底部的刷新图标）")
         return d if isinstance(d, dict) else {}
 
     def _load_old(self):
@@ -617,7 +617,7 @@ class Store:
         """面板 / 体检一句话：'' = 正常"""
         lf = str(self.loaded_from or "")
         if self.readonly:
-            return "存档读不了（多半被杀毒 / 同步盘 / 备份软件占着）：这次运行不写盘、不提炼、不删；占用解除后会自动再读（或者重启插件）"
+            return "存档读不了（多半被杀毒 / 同步盘 / 备份软件占着）：这次运行不写盘、不整理、不删；占用解除后会自动再读（或者重载插件：插件卡片底部的刷新图标）"
         if lf.startswith("backup:"):
             return f"存档坏过，已经用 {_bak_label(lf[7:])} 的备份恢复了；坏的那份改名成 memory.broken.<时间>.json 留着"
         if lf == "broken":

@@ -491,8 +491,9 @@ async def main():
     g.config = {"guard": {"group_admin_manage": False}}
     v = g.mem.cmd_view(owner(), XC)
     r = g.mem.cmd_del(owner("/记忆 删"), str(f2["sid"]), XC)
-    check("只给 AstrBot 管理员" in v and "关了" in v and "只能删自己的" in r and S.find(f2["id"])["status"] == "active",
-          "guard.group_admin_manage 关掉以后：群主也不行（回复说是配置里关了）", (v, r))
+    check("只给 AstrBot 管理员" in v and "」关着：" in v and "群主 / 群管理员能管本群的记忆" in v and "只能删自己的" in r
+          and S.find(f2["id"])["status"] == "active",
+          "guard.group_admin_manage 关掉以后：群主也不行（回复点名是哪一项关着、在哪改）", (v, r))
     g.config = {}
     # 身份比自己高的动不了：群管理员动不了群主的；群主、群管理员都动不了 AstrBot 管理员的；群主能动群管理员的
     g.mem.on_message(Ev(ZHEN, "大家好", gid=G1, card="阿珍", role="owner", wake=False))   # 群主是谁：按 QQ 给的身份记下

@@ -624,8 +624,8 @@ async def main():
     new12 = next((f for f in p12.mem.store.facts if f.get("status") == "active"), {})
     check(ok12.get("status") == "ok" and new12.get("text") == "阿木 喜欢吃上海菜", "在原文上改（显示完整号码时拿到的 raw_text）：照常改", (ok12.get("message"), new12))
     html = (d / "views" / "panel" / "index.html").read_text(encoding="utf-8")
-    check("改字要在原文上改：先打开右上角「显示完整号码」" in html and "S.edit = { id: row.id, text: row.raw_text" in html,
-          "页面：没开「显示完整号码」时点「改字」只提示、不拿打码的字去填；开了才用原文", "")
+    check('{ op: "raw", id: row.id }' in html and "startEdit(P, el, row.id, row.raw_text, true)" in html and "row.text" not in html,
+          "页面：改字只拿原文填 —— 开着「显示完整号码」用手上的原文，没开就只取这一条的原文（op=raw），不拿打码的字去填", "")
 
     # ═════════ 13 token 上限比一次提炼还小 ═════════
     print("\n[13 每天的 token 上限比一次提炼还小（复查 8）]")
@@ -641,8 +641,8 @@ async def main():
     sp13 = p13.mem.spend_info()
     f13 = {"mode": "standalone", "schema": json.loads((d / "_conf_schema.json").read_text(encoding="utf-8")), "spend": sp13}
     it13 = CK.chk_spend(f13)
-    check(it13["status"] == "warn" and "连一次提炼都不够" in it13["title"] and sp13["min_est"] > 100,
-          "体检：「每天的 token 上限连一次提炼都不够」（以前报「在上限以内」）", it13)
+    check(it13["status"] == "warn" and "连整理一次都不够" in it13["title"] and sp13["min_est"] > 100,
+          "体检：「每天的 token 上限连整理一次都不够」（建议；以前报「在上限以内」）", it13)
     f13ok = dict(f13, spend=dict(sp13, token_max=0))
     check(CK.chk_spend(f13ok)["status"] == "ok", "填 0（不限）：不报")
 
@@ -796,7 +796,8 @@ async def main():
     check(p18b.checkup.cmd(Ev(XC, "/记忆 体检", card="小橙")) == CM.DENY, "管理员里有 QQ 号：照旧只回那一句")
     sch = json.loads((d / "_conf_schema.json").read_text(encoding="utf-8"))
     mh = sch["main"]["hint"]
-    check("当群主的群里发 /记忆 体检" in mh and "面板「体检」页" in mh and len(mh) <= 120, "「第一次用」那句：指到装完就能用的地方（自己当群主的群、面板体检页）", mh)
+    check("第一次用：" in mh and "当群主的群里发 /记忆 体检" in mh and "面板最上面那句话" in mh and "LivingMemory" not in mh and len(mh) <= 80,
+          "「第一次用」那句：指到装完就能用的地方（自己当群主的群、面板最上面那句话）；第一屏不提 LivingMemory；不超过 80 字", mh)
 
     # ═════════ 19 各配置文件的时区 ═════════
     print("\n[19 各配置文件的时区跟本插件不一样（4.30，复查 29）]")
@@ -804,7 +805,7 @@ async def main():
     same = dict(base19, tz_profiles=[{"name": "默认", "tz": "Asia/Shanghai", "same": True}, {"name": "群专用", "tz": "Asia/Chongqing", "same": True}])
     diff = dict(base19, tz_profiles=[{"name": "默认", "tz": "Asia/Shanghai", "same": True}, {"name": "海外群", "tz": "America/New_York", "same": False}])
     i_same, i_diff = CK.chk_tz_profiles(same), CK.chk_tz_profiles(diff)
-    check(i_same["status"] == "ok" and i_diff["status"] == "warn" and "海外群" in i_diff["now"] and i_diff["ref"] == "plugin:extract.tz",
+    check(i_same["status"] == "ok" and i_diff["status"] == "warn" and "海外群" in i_diff["now"] and i_diff["ref"] == "astrbot:timezone",
           "4.30、有一份配置文件的时区不一样：警告（用那份配置的会话，半夜前后日期可能差一天）；名字不同偏移一样的不算", (i_same, i_diff))
     check(CK.chk_tz_profiles(dict(diff, astrbot="4.29.4")) == [] and CK.chk_tz_profiles(dict(base19, tz_profiles=same["tz_profiles"][:1])) == [],
           "4.29（一律用默认配置）、只有一份配置：不报")
